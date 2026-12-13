@@ -1,0 +1,50 @@
+//! Translate account commands into library operations and terminal output.
+
+use crate::cli::Auth;
+use crate::output::{self, ListFormat};
+use halte_core::accounts::Accounts;
+use halte_core::paths::AppPaths;
+use halte_core::provider::Provider;
+use std::io::{self, Write};
+
+pub(super) fn execute(command: Auth, paths: &AppPaths, out: &mut impl Write) -> io::Result<()> {
+    let accounts = |provider| Accounts::new(paths, provider);
+    match command {
+        Auth::Login { provider } => {
+            paths.ensure_directories()?;
+            let profile = accounts(provider).login()?;
+            output::profiles(out, &[(provider, profile)], ListFormat::TsvWithIds)
+        }
+        Auth::Current { provider } => {
+            let profile = accounts(provider).current()?;
+            writeln!(out, "{}", output::selected_email(profile.as_ref()))
+        }
+        Auth::List {
+            provider,
+            ids,
+            json,
+        } => {
+            let mut rows = Vec::new();
+            for &provider in providers(&provider) {
+                let accounts = accounts(provider);
+                let profiles = accounts.list()?;
+                for profile in profiles {
+                    rows.push((provider, profile));
+                }
+            }
+            let format = match (json, ids) {
+                (true, _) => ListFormat::Json,
+                (false, true) => ListFormat::TsvWithIds,
+                (false, false) => ListFormat::Tsv,
+            };
+            output::profiles(out, &rows, format)
+        }
+    }
+}
+
+fn providers(filter: &Option<Provider>) -> &[Provider] {
+    match filter {
+        Some(provider) => std::slice::from_ref(provider),
+        None => &Provider::ALL,
+    }
+}

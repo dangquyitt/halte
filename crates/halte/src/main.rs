@@ -2,6 +2,8 @@
 
 mod cli;
 mod commands;
+mod diagnostics;
+mod output;
 
 use clap::Parser;
 use cli::Cli;
@@ -21,7 +23,7 @@ fn finish(result: io::Result<()>) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("{error}");
+            diagnostics::report_error(&error);
             ExitCode::FAILURE
         }
     }

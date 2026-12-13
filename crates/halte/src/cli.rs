@@ -1,6 +1,7 @@
 //! Command definitions shared by argument parsing, help and completion generation.
 
 use clap::{Parser, Subcommand};
+use halte_core::provider::Provider;
 use std::ffi::OsString;
 
 #[derive(Parser)]
@@ -10,6 +11,7 @@ use std::ffi::OsString;
     about = "Manage Codex and Claude Code accounts",
     after_help = concat!(
         "Examples:\n",
+        "  halte auth login codex\n",
         "  halte config paths\n",
     )
 )]
@@ -20,11 +22,56 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// Manage subscription logins and account selection
+    #[command(
+        subcommand,
+        after_help = concat!(
+            "Providers: codex, claude\n\n",
+            "Examples:\n",
+            "  halte auth list --ids\n",
+        )
+    )]
+    Auth(Auth),
     /// Inspect local configuration
     #[command(subcommand, after_help = "Examples:\n  halte config paths")]
     Config(Config),
     /// Print the Halte version
     Version,
+}
+
+#[derive(Subcommand)]
+pub enum Auth {
+    /// Sign in through the official CLI. Only one active profile per provider and email.
+    #[command(
+        after_help = concat!(
+            "The first login selects the profile unless native mode is explicit.\n\n",
+            "Examples:\n",
+            "  halte auth login codex\n",
+            "  halte auth login claude",
+        )
+    )]
+    Login { provider: Provider },
+    /// List profiles as tab-separated provider, email and default status
+    #[command(
+        after_help = concat!(
+            "Examples:\n",
+            "  halte auth list\n",
+            "  halte auth list codex --ids\n",
+            "  halte auth list --json",
+        )
+    )]
+    List {
+        provider: Option<Provider>,
+        /// Append the profile ID to each TSV row
+        #[arg(long)]
+        ids: bool,
+        /// Print a JSON array including profile IDs
+        #[arg(long)]
+        json: bool,
+    },
+    /// Print the selected email or 'native' for one provider
+    #[command(after_help = "Examples:\n  halte auth current codex")]
+    Current { provider: Provider },
 }
 
 #[derive(Subcommand)]
@@ -42,7 +89,11 @@ pub enum Config {
 pub fn normalize(mut args: Vec<OsString>) -> Vec<OsString> {
     let topic = usize::from(args.first().is_some_and(|s| s == "help"));
     match args.get(topic).and_then(|arg| arg.to_str()) {
+        Some("login" | "list" | "current") => {
+            args.insert(topic, "auth".into());
+        }
         Some("config") if args.len() == 1 => args.push("paths".into()),
+        Some("auth" | "shell") if args.len() == 1 => args.push("--help".into()),
         None if args.is_empty() => args.push("--help".into()),
         _ => {}
     }
