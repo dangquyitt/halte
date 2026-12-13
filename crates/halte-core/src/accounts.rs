@@ -31,6 +31,28 @@ pub enum Launch<'a> {
     Native,
 }
 
+/// How a provider sign-in completes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignIn {
+    /// Open a browser on this computer and return through a local callback.
+    Browser,
+    /// Print a link that another person or device opens. Codex finishes on its own
+    /// once they enter the code it prints; Claude Code waits for the code its last
+    /// page shows.
+    Link,
+}
+
+impl SignIn {
+    /// Choose [`SignIn::Link`] inside an SSH session, where a browser callback cannot
+    /// reach this computer, and [`SignIn::Browser`] otherwise.
+    pub fn for_environment() -> Self {
+        let remote = ["SSH_CONNECTION", "SSH_TTY"]
+            .iter()
+            .any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty()));
+        if remote { Self::Link } else { Self::Browser }
+    }
+}
+
 /// Account operations scoped to a single provider.
 pub struct Accounts {
     pub(crate) provider: Provider,
@@ -115,12 +137,12 @@ impl Accounts {
     /// # Errors
     ///
     /// The store is busy, authentication failed, the email already exists or saving failed.
-    pub fn login(&self) -> io::Result<Profile> {
+    pub fn login(&self, method: SignIn) -> io::Result<Profile> {
         // Two concurrent logins could otherwise pass the duplicate check
         // before either one publishes its metadata.
         let _lock = self.store.lock()?;
         self.store.create(|path| {
-            let email = self.provider.login(path)?;
+            let email = self.provider.login(path, method)?;
             if self
                 .list()?
                 .iter()

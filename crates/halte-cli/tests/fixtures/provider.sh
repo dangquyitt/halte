@@ -19,7 +19,8 @@ fi
 case "$dir" in "$HOME"/*/data) ;; *) exit 9;; esac
 if [ "${1:-}" = "-c" ]; then shift 2; fi
 case "$*" in
-  login|"auth login --claudeai")
+  login|"login --device-auth"|"auth login --claudeai")
+    printf '%s|%s\n' "$*" "${BROWSER:-}" >> "$HOME/signin.log"
     test "$EMAIL" != cancel || exit 3
     printf %s "$EMAIL" > "$dir/email" ;;
   app-server)

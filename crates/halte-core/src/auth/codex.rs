@@ -8,12 +8,16 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-pub(super) fn login(data: &Path) -> io::Result<()> {
+pub(super) fn login(data: &Path, method: crate::accounts::SignIn) -> io::Result<()> {
     fs::write(
         data.join("config.toml"),
         "cli_auth_credentials_store = \"file\"\n",
     )?;
-    Provider::Codex.authenticate(data, "login", &["login"])
+    let args: &[&str] = match method {
+        crate::accounts::SignIn::Browser => &["login"],
+        crate::accounts::SignIn::Link => &["login", "--device-auth"],
+    };
+    Provider::Codex.authenticate(data, "login", args, &[])
 }
 
 // The server can emit notifications between a request and its response.

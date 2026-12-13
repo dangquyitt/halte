@@ -36,7 +36,7 @@ Run `halte` in a terminal. The cursor (`▸`) and saved default (`●`) can poin
 | Tab / Shift+Tab | Switch to the next / previous provider and restore its highlighted row |
 | Enter | Launch the highlighted account once on the home screen, or perform the current screen’s action |
 | Space | Save the highlighted account as Halte’s default and stay in the menu |
-| a | Add an account (sign in) |
+| a | Add an account: choose a browser on this computer or a link for someone else |
 | o | Sign out |
 | D or Delete | Remove the profile (asks y/N) |
 | ? | Show all keys |
@@ -50,11 +50,22 @@ Run `halte use codex` for a dedicated picker where **Enter** saves and closes. U
 
 | Command | Effect |
 | --- | --- |
-| `halte auth login <provider>` | Start the provider’s browser login and save its reported email |
+| `halte auth login <provider> [--link \| --browser]` | Sign in through the provider and save its reported email |
 | `halte auth list [provider] [--ids] [--signed-out] [--json]` | List active profiles, or only signed-out profiles with `--signed-out` |
 | `halte auth status [provider] [--local] [--json]` | Check the selected identity for one or both providers |
 | `halte auth logout <provider> [email-or-id]` | Sign out the specified profile or the selected managed account |
 | `halte auth remove <provider> <email-or-id> [--signed-out] [--yes]` | Permanently delete one local profile |
+
+### Sign in from another device or person
+
+`--link` signs in without a browser on this computer, for example over SSH or when someone else owns the account. Halte uses it automatically in an SSH session; pass `--browser` to force the local browser.
+
+| Provider | What Halte runs | What you send | How it finishes |
+| --- | --- | --- | --- |
+| Codex | `codex login --device-auth` | The link and the one-time code it prints | On its own, once they approve on their device |
+| Claude Code | `claude auth login --claudeai` without opening a browser | The link it prints | They sign in and send back the code its last page shows. Paste it here |
+
+Whoever signs in gives this computer access to their account. Only enter a code or approve a link you started yourself.
 
 Use the system login for an account already signed in through the native CLI. Halte rejects duplicate emails it detects for the same provider. The first managed login becomes the default unless you explicitly chose `--native`. For ambiguous emails, pass the ID from `halte auth list --ids`.
 

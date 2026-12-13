@@ -1,3 +1,4 @@
+use halte_core::accounts::SignIn;
 use halte_core::provider::Provider;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
@@ -232,7 +233,10 @@ impl Target {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    Login(Provider),
+    Login {
+        provider: Provider,
+        method: SignIn,
+    },
     Logout {
         provider: Provider,
         account: Account,
@@ -265,6 +269,12 @@ pub enum Effect {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SignInChoice {
+    pub provider: Provider,
+    pub method: SignIn,
+}
+
 pub struct App {
     pub screen: Screen,
     pub sections: Vec<Section>,
@@ -274,6 +284,8 @@ pub struct App {
     pub confirm: Option<Entry>,
     pub message: Option<(Level, String)>,
     pub help: bool,
+    pub sign_in: Option<SignInChoice>,
+    pub default_sign_in: SignIn,
 }
 
 impl App {
@@ -286,6 +298,8 @@ impl App {
             confirm: None,
             message: None,
             help: false,
+            sign_in: None,
+            default_sign_in: SignIn::for_environment(),
         };
         app.cursor = app
             .entries()
@@ -430,7 +444,45 @@ impl App {
         Ok(self.key(key.code))
     }
 
+    fn ask_sign_in(&mut self, provider: Provider) -> Effect {
+        self.sign_in = Some(SignInChoice {
+            provider,
+            method: self.default_sign_in,
+        });
+        Effect::Stay
+    }
+
+    fn choose_sign_in(&mut self, code: KeyCode) -> Option<Effect> {
+        let choice = self.sign_in.as_mut()?;
+        Some(match code {
+            KeyCode::Up
+            | KeyCode::Down
+            | KeyCode::Tab
+            | KeyCode::BackTab
+            | KeyCode::Char('k' | 'j') => {
+                choice.method = match choice.method {
+                    SignIn::Browser => SignIn::Link,
+                    SignIn::Link => SignIn::Browser,
+                };
+                Effect::Stay
+            }
+            KeyCode::Enter | KeyCode::Char(' ') => {
+                let SignInChoice { provider, method } = *choice;
+                self.sign_in = None;
+                Effect::Exit(Outcome::Login { provider, method })
+            }
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.sign_in = None;
+                Effect::Stay
+            }
+            _ => Effect::Stay,
+        })
+    }
+
     fn key(&mut self, code: KeyCode) -> Effect {
+        if let Some(effect) = self.choose_sign_in(code) {
+            return effect;
+        }
         if let Some(entry) = self.confirm.take() {
             return match code {
                 KeyCode::Char('y' | 'Y') => self.removal(entry),
@@ -484,11 +536,11 @@ impl App {
                     ));
                     Effect::Stay
                 }
-                Item::SignIn => Effect::Exit(Outcome::Login(entry.provider)),
+                Item::SignIn => self.ask_sign_in(entry.provider),
                 _ => self.run(entry),
             },
             Screen::Use { .. } => self.set_default(entry),
-            Screen::Login => Effect::Exit(Outcome::Login(entry.provider)),
+            Screen::Login => self.ask_sign_in(entry.provider),
             Screen::Logout { .. } => self.logout(entry),
             Screen::Remove { .. } => self.ask_removal(entry),
         }
@@ -500,7 +552,7 @@ impl App {
         };
         match key {
             ' ' => self.set_default(entry),
-            'a' => Effect::Exit(Outcome::Login(entry.provider)),
+            'a' => self.ask_sign_in(entry.provider),
             'o' => self.logout(entry),
             'D' => self.ask_removal(entry),
             _ => Effect::Stay,
@@ -729,7 +781,7 @@ mod tests {
                 exit: false,
             },
             Effect::Stay,
-            Effect::Exit(Outcome::Login(Provider::Codex)),
+            Effect::Stay,
             Effect::Stay,
         ];
         for ((name, code), expected) in cases.into_iter().zip(expected) {
@@ -810,14 +862,61 @@ mod tests {
                 },
             ),
             (
-                "login",
+                "login opens the sign-in choice",
                 Screen::Login,
-                Effect::Exit(Outcome::Login(Provider::Codex)),
+                Effect::Stay,
             ),
         ];
         for (name, screen, expected) in cases {
             assert_eq!(app(screen).key(KeyCode::Enter), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn sign_in_asks_how_before_leaving() {
+        let cases = [
+            (
+                "browser by default",
+                SignIn::Browser,
+                vec![],
+                SignIn::Browser,
+            ),
+            ("link by default", SignIn::Link, vec![], SignIn::Link),
+            (
+                "toggle to link",
+                SignIn::Browser,
+                vec![KeyCode::Down],
+                SignIn::Link,
+            ),
+            (
+                "toggle twice",
+                SignIn::Browser,
+                vec![KeyCode::Char('j'), KeyCode::Char('k')],
+                SignIn::Browser,
+            ),
+        ];
+        for (name, default, moves, method) in cases {
+            let mut app = app(Screen::Home);
+            app.default_sign_in = default;
+            assert_eq!(app.key(KeyCode::Char('a')), Effect::Stay, "{name}");
+            for code in moves {
+                assert_eq!(app.key(code), Effect::Stay, "{name}");
+            }
+            assert_eq!(
+                app.key(KeyCode::Enter),
+                Effect::Exit(Outcome::Login {
+                    provider: Provider::Codex,
+                    method
+                }),
+                "{name}"
+            );
+            assert!(app.sign_in.is_none(), "{name}");
+        }
+        let mut app = app(Screen::Home);
+        app.key(KeyCode::Char('a'));
+        assert_eq!(app.key(KeyCode::Esc), Effect::Stay);
+        assert!(app.sign_in.is_none());
+        assert_eq!(app.key(KeyCode::Char('q')), Effect::Quit);
     }
 
     #[test]

@@ -1,4 +1,5 @@
-use crate::app::{App, Item, Level, Native, Quota, Section, Usage};
+use crate::app::{App, Item, Level, Native, Quota, Section, SignInChoice, Usage};
+use halte_core::accounts::SignIn;
 use halte_core::provider::Provider;
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Flex, Layout, Rect};
@@ -152,6 +153,74 @@ pub fn draw(frame: &mut Frame, app: &App) {
     if app.help {
         draw_help(frame, app);
     }
+    if let Some(choice) = app.sign_in {
+        draw_sign_in(frame, choice);
+    }
+}
+
+fn sign_in_lines(choice: SignInChoice) -> Vec<Line<'static>> {
+    let link_detail = match choice.provider {
+        Provider::Codex => "they open it and enter the code shown here",
+        Provider::Claude => "they sign in and send back the code they get",
+    };
+    let options = [
+        (
+            SignIn::Browser,
+            "Use a browser on this computer",
+            "opens the sign-in page here",
+        ),
+        (SignIn::Link, "Send a link to someone else", link_detail),
+    ];
+    let mut lines = vec![];
+    for (index, (method, title, detail)) in options.into_iter().enumerate() {
+        if index > 0 {
+            lines.push(Line::raw(""));
+        }
+        let selected = method == choice.method;
+        lines.push(Line::from(vec![
+            Span::styled(if selected { "▸ " } else { "  " }, accent()),
+            Span::styled(
+                title,
+                if selected {
+                    Style::new().add_modifier(Modifier::BOLD)
+                } else {
+                    Style::new()
+                },
+            ),
+        ]));
+        lines.push(Line::from(Span::styled(format!("  {detail}"), dim())));
+    }
+    lines
+}
+
+fn draw_sign_in(frame: &mut Frame, choice: SignInChoice) {
+    let lines = sign_in_lines(choice);
+    let width = lines.iter().map(Line::width).max().unwrap_or(0) as u16 + 4;
+    let height = lines.len() as u16 + 2;
+    let [column] = Layout::horizontal([Constraint::Length(width.max(40))])
+        .flex(Flex::Center)
+        .areas(frame.area());
+    let [area] = Layout::vertical([Constraint::Length(height)])
+        .flex(Flex::Center)
+        .areas(column);
+    let name = match choice.provider {
+        Provider::Codex => "Codex",
+        Provider::Claude => "Claude Code",
+    };
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(accent())
+        .padding(Padding::horizontal(1))
+        .title(Span::styled(format!(" Sign in to {name} "), accent()))
+        .title_bottom(
+            Line::from(Span::styled(
+                " ↑↓ choose · enter continue · esc cancel ",
+                dim(),
+            ))
+            .right_aligned(),
+        );
+    frame.render_widget(Clear, area);
+    frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
 fn draw_header(frame: &mut Frame, area: Rect, app: &App, roomy: bool) {
@@ -757,6 +826,27 @@ mod tests {
         ];
         for (name, message, expected) in cases {
             assert!(failure_note(message).contains(expected), "{name}");
+        }
+    }
+
+    #[test]
+    fn sign_in_choice_explains_each_method() {
+        let cases = [
+            (Provider::Codex, SignIn::Link, "enter the code shown here"),
+            (
+                Provider::Claude,
+                SignIn::Link,
+                "send back the code they get",
+            ),
+        ];
+        for (provider, method, detail) in cases {
+            let mut app = sample(Screen::Home);
+            app.sign_in = Some(SignInChoice { provider, method });
+            let text = screen_text(&app, 100, 34);
+            assert!(text.contains("Use a browser on this computer"), "{text}");
+            assert!(text.contains("▸ Send a link to someone else"), "{text}");
+            assert!(text.contains(detail), "{text}");
+            assert!(text.contains("esc cancel"), "{text}");
         }
     }
 

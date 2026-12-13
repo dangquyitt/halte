@@ -7,7 +7,7 @@ use crate::look::Look;
 use crate::output::{self, ListFormat};
 use crate::pretty::{self, Health, TreeRow};
 use crate::prompt;
-use halte_core::accounts::{Accounts, LoginStatus, ProfileState};
+use halte_core::accounts::{Accounts, LoginStatus, ProfileState, SignIn};
 use halte_core::paths::AppPaths;
 use halte_core::provider::Provider;
 use std::io::{self, Write};
@@ -20,13 +20,23 @@ pub(super) fn execute(
 ) -> io::Result<()> {
     let accounts = |provider| Accounts::new(paths, provider);
     match command {
-        Auth::Login { provider } => {
+        Auth::Login {
+            provider,
+            link,
+            browser,
+        } => {
             let provider = required(
                 provider,
                 "specify a provider, e.g. 'halte auth login codex'",
             )?;
+            let method = match (link, browser) {
+                (true, _) => SignIn::Link,
+                (_, true) => SignIn::Browser,
+                _ => SignIn::for_environment(),
+            };
             paths.ensure_directories()?;
-            let profile = accounts(provider).login()?;
+            diagnostics::sign_in_link(provider, method);
+            let profile = accounts(provider).login(method)?;
             output::profiles(out, &[(provider, profile)], ListFormat::TsvWithIds)
         }
         Auth::Remove {

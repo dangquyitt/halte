@@ -54,6 +54,56 @@ fn isolated_subscription_logins() {
         run(&["auth", "list"], "", true),
         "codex\ta@example.com\ttrue\ncodex\tb@example.com\tfalse\nclaude\ta@example.com\ttrue\n"
     );
+    let _ = fs::remove_file(root.join("signin.log"));
+    let sign_in = |args: &[&str], email: &str, ssh: bool| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_halte"));
+        command
+            .env_clear()
+            .env("HOME", &root)
+            .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+            .env("EMAIL", email)
+            .args(args);
+        if ssh {
+            command.env("SSH_CONNECTION", "10.0.0.2 50000 10.0.0.1 22");
+        }
+        let out = command.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let codex_link = sign_in(
+        &["auth", "login", "codex", "--link"],
+        "link@example.com",
+        false,
+    );
+    assert!(codex_link.contains("one-time code"), "{codex_link}");
+    let claude_link = sign_in(
+        &["auth", "login", "claude", "--link"],
+        "link@example.com",
+        false,
+    );
+    assert!(claude_link.contains("paste the code"), "{claude_link}");
+    sign_in(&["auth", "login", "codex"], "ssh@example.com", true);
+    sign_in(
+        &["auth", "login", "claude", "--browser"],
+        "ssh@example.com",
+        true,
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("signin.log")).unwrap(),
+        "login --device-auth|\nauth login --claudeai|true\nlogin --device-auth|\nauth login --claudeai|\n"
+    );
+    for (provider, email) in [
+        ("codex", "link@example.com"),
+        ("claude", "link@example.com"),
+        ("codex", "ssh@example.com"),
+        ("claude", "ssh@example.com"),
+    ] {
+        run(&["auth", "remove", provider, email, "--yes"], "", true);
+    }
     fs::write(root.join("native-email"), "System@example.com").unwrap();
     for provider in ["codex", "claude"] {
         let rejected = Command::new(env!("CARGO_BIN_EXE_halte"))
