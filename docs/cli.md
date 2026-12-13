@@ -24,7 +24,7 @@ Everything after the provider name goes to that CLI in order, including `--help`
 
 On Unix, Halte replaces itself with the provider using `exec`. The provider keeps the working directory, terminal, standard streams and PID. Its exit status or terminating signal goes directly to the caller. A missing provider returns 127. A provider that cannot be executed returns 126.
 
-Switching leaves running sessions alone. On Unix, [shared history](storage.md#shared-history) lets you resume local conversations across profiles. Providers can still restrict remote access.
+Switching leaves running sessions alone. On Unix, [shared history](storage.md#shared-history) lets you resume local conversations across profiles, and Halte [opens Codex sessions to every account](storage.md#codex-sessions-from-every-account) so `/resume` inside Codex lists them all. Providers can still restrict remote access.
 
 ## Interactive screen
 

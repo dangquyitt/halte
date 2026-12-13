@@ -198,6 +198,12 @@ impl Accounts {
                 Some(self.prepare_profile(&profile, false)?)
             }
         };
+        #[cfg(unix)]
+        if self.provider == Provider::Codex
+            && let Ok(home) = self.shared_home()
+        {
+            crate::sessions::share_all(&home);
+        }
         self.provider.launch(data.as_deref(), args)
     }
 

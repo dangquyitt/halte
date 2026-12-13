@@ -7,7 +7,7 @@ use std::{
 
 impl Accounts {
     #[cfg(unix)]
-    fn shared_home(&self) -> io::Result<PathBuf> {
+    pub(crate) fn shared_home(&self) -> io::Result<PathBuf> {
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
