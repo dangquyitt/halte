@@ -78,11 +78,18 @@ impl Provider {
     }
 
     // Authentication inherits the terminal. Only the identity query is captured.
-    pub(super) fn authenticate(self, data: &Path, action: &str, args: &[&str]) -> io::Result<()> {
+    pub(super) fn authenticate(
+        self,
+        data: &Path,
+        action: &str,
+        args: &[&str],
+        env: &[(&str, &str)],
+    ) -> io::Result<()> {
         let status = self
             .command(Some(data))?
             .current_dir(data)
             .args(args)
+            .envs(env.iter().copied())
             .status()
             .map_err(|e| io::Error::new(e.kind(), format!("could not launch {self}: {e}")))?;
         if !status.success() {
@@ -93,10 +100,10 @@ impl Provider {
         Ok(())
     }
 
-    pub(crate) fn login(self, data: &Path) -> io::Result<String> {
+    pub(crate) fn login(self, data: &Path, method: crate::accounts::SignIn) -> io::Result<String> {
         match self {
-            Self::Codex => codex::login(data)?,
-            Self::Claude => claude::login(data)?,
+            Self::Codex => codex::login(data, method)?,
+            Self::Claude => claude::login(data, method)?,
         }
         self.signed_in_email(data)?
             .ok_or_else(|| io::Error::other(format!("{self} is signed out")))
@@ -158,7 +165,7 @@ impl Provider {
             Self::Codex => &["logout"],
             Self::Claude => &["auth", "logout"],
         };
-        self.authenticate(data, "logout", args)
+        self.authenticate(data, "logout", args, &[])
     }
 
     pub(crate) fn launch(self, data: Option<&Path>, args: &[OsString]) -> io::Result<()> {

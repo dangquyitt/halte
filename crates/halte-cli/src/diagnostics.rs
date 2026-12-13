@@ -45,6 +45,23 @@ pub fn default_changed(provider: Provider) {
     );
 }
 
+pub fn sign_in_link(provider: Provider, method: halte_core::accounts::SignIn) {
+    if method != halte_core::accounts::SignIn::Link {
+        return;
+    }
+    let steps = match provider {
+        Provider::Codex => {
+            "send the link and the one-time code below to the person signing in; \
+             this finishes on its own once they approve"
+        }
+        Provider::Claude => {
+            "send the link below to the person signing in, \
+             then paste the code they get back after signing in"
+        }
+    };
+    let _ = writeln!(io::stderr().lock(), "info: {steps}");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

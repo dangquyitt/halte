@@ -19,7 +19,7 @@ pub fn screen_for(command: Option<&Command>) -> Option<Screen> {
         } => Some(Screen::Use {
             provider: *provider,
         }),
-        Command::Auth(Auth::Login { provider: None }) => Some(Screen::Login),
+        Command::Auth(Auth::Login { provider: None, .. }) => Some(Screen::Login),
         Command::Auth(Auth::Logout { provider: None, .. }) => {
             Some(Screen::Logout { provider: None })
         }
@@ -68,13 +68,18 @@ pub fn run(screen: Screen) -> io::Result<()> {
     };
     match outcome {
         Outcome::Done { summary, command } => report(&summary, &command),
-        Outcome::Login(provider) => {
+        Outcome::Login { provider, method } => {
             let paths = AppPaths::discover()?;
             paths.ensure_directories()?;
-            let profile = Accounts::new(&paths, provider).login()?;
+            crate::diagnostics::sign_in_link(provider, method);
+            let profile = Accounts::new(&paths, provider).login(method)?;
+            let flag = match method {
+                halte_core::accounts::SignIn::Browser => "",
+                halte_core::accounts::SignIn::Link => " --link",
+            };
             report(
                 &format!("signed in to {provider} as {}", profile.email),
-                &format!("halte auth login {provider}"),
+                &format!("halte auth login {provider}{flag}"),
             )
         }
         Outcome::Logout { provider, account } => {

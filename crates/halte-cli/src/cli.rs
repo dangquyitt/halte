@@ -150,13 +150,23 @@ pub enum Auth {
     /// Sign in through the official CLI. Only one active profile per provider and email.
     #[command(
         after_help = concat!(
-            "The first login selects the profile unless native mode is explicit.\n\n",
+            "The first login selects the profile unless native mode is explicit.\n",
+            "Over SSH Halte prints a sign-in link instead of opening a browser.\n\n",
             "Examples:\n",
-            "  halte auth login          # choose a provider\n",
-            "  halte auth login claude",
+            "  halte auth login                # choose a provider\n",
+            "  halte auth login claude\n",
+            "  halte auth login codex --link   # someone else signs in from the link",
         )
     )]
-    Login { provider: Option<Provider> },
+    Login {
+        provider: Option<Provider>,
+        /// Print a link that another person or device opens to sign in
+        #[arg(long, conflicts_with = "browser")]
+        link: bool,
+        /// Open a browser on this computer even in an SSH session
+        #[arg(long)]
+        browser: bool,
+    },
     /// Sign out the specified profile or the selected one. Keep session files.
     #[command(
         after_help = concat!(

@@ -7,9 +7,12 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub(super) fn login(data: &Path) -> io::Result<()> {
-    let provider = Provider::Claude;
-    provider.authenticate(data, "login", &["auth", "login", "--claudeai"])
+pub(super) fn login(data: &Path, method: crate::accounts::SignIn) -> io::Result<()> {
+    let env: &[(&str, &str)] = match method {
+        crate::accounts::SignIn::Browser => &[],
+        crate::accounts::SignIn::Link => &[("BROWSER", "true")],
+    };
+    Provider::Claude.authenticate(data, "login", &["auth", "login", "--claudeai"], env)
 }
 
 pub(super) fn read_account(data: Option<&Path>) -> io::Result<Option<Value>> {
