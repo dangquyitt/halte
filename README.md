@@ -26,8 +26,12 @@ personal@example.com
 $ halte use codex --global work@example.com
 $ halte current codex
 work@example.com
-$ halte current claude
-personal@example.com
+$ halte current
+codex
+├── ○ personal@example.com
+└── ● work@example.com  global
+claude
+└── ● personal@example.com  global
 ```
 
 **Switches apply to the next launch** in integrated terminals that follow the default. Use [`halte use`](docs/cli.md#per-terminal-accounts) to pin a different account in one terminal. Running sessions keep their original account. Halte is under active development with macOS and zsh as the primary environment.
@@ -61,11 +65,13 @@ For Claude Code, run `halte doctor claude` instead. To enable switching in new t
 halte auth login codex
 halte auth login codex
 halte auth list codex
-halte use codex --global
+halte use codex --global work@example.com
 codex
 ```
 
-Choose a different account in the browser on the second login. Halte rejects a second active profile with the same provider and email. Use `halte use` for this terminal or `halte use --global` for the global default. Choose a provider and account with ↑/↓ and Enter. Esc cancels. For scripts, pass an email or profile ID directly.
+Choose a different account in the browser on the second login. Halte rejects a second active profile with the same provider and email. `halte use codex <email>` pins this terminal and `halte use codex --global <email>` sets the global default.
+
+Prefer to pick from a list? Run `halte` for the [interactive screen](docs/cli.md#interactive-screen), or leave out the account, as in `halte use codex`, to open it on that choice.
 
 ### Inspect or restore a selection
 
@@ -84,7 +90,7 @@ See the [CLI reference](docs/cli.md) for completion scripts, exit behavior and [
 
 ## How it works
 
-Halte sets `CODEX_HOME` or `CLAUDE_CONFIG_DIR` for the launched process. On Unix, managed profiles share [local history and selected settings](docs/cli.md#shared-history) with the default provider home by default. Run `halte share codex off` or `halte share claude off` before launch to keep profiles isolated. Quota checks are optional. Shells without the integration, absolute executable paths and IDE launches can bypass the selection. Use the absolute path of the original executable to bypass both zsh functions and PATH launchers.
+Halte sets `CODEX_HOME` or `CLAUDE_CONFIG_DIR` for the launched process. On Unix, managed profiles always share [local history and selected settings](docs/cli.md#shared-history) with the native provider home. Quota checks are optional. Shells without the integration, absolute executable paths and IDE launches can bypass the selection. Use the absolute path of the original executable to bypass both zsh functions and PATH launchers.
 
 **Treat profile directories as sensitive.** Codex stores credentials in files. Claude Code can use macOS Keychain. Keep profile directories, session logs and raw authentication output out of issues and commits. See [storage design](docs/storage.md) and [platform paths](docs/development.md#platform-directories).
 

@@ -28,7 +28,7 @@ Codex stores credentials in the profile directory. Claude Code can also use macO
 
 ## Workspace sharing
 
-On Unix, sharing is enabled unless `active/<provider>.shared` contains `off`. It links an allowlist in each profile's data directory to the default home. Existing local entries move beside data under isolated-* names. Turning sharing off restores those entries. New profiles join on their first managed launch. Shared files survive profile removal. This does not merge private transcripts.
+On Unix, sharing is always on. Each launch links an allowlist in the profile's data directory to the native provider home. Existing local entries move beside data under isolated-* names. New profiles join on their first managed launch. Shared files survive profile removal. This does not merge private transcripts.
 
 - Codex shares sessions, archived sessions, history and session index, skills, plugins, rules and existing config.toml and AGENTS.md. Managed launches point CODEX_SQLITE_HOME to ~/.codex. The CLI credential store stays in file mode for managed profiles.
 - Claude shares projects, file history, history.jsonl, skills, plugins, commands, agents, plans, output styles and existing settings.json and CLAUDE.md. Account metadata, credentials and user MCP servers kept in ~/.claude.json remain separate. Project MCP settings remain in the project.

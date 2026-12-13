@@ -6,16 +6,17 @@
 
 | Command | Purpose |
 |---|---|
-| `halte auth login [provider]` | Sign in with Codex or Claude Code |
+| `halte` | Open the interactive screen |
+| `halte auth login <provider>` | Sign in with Codex or Claude Code |
 | `halte auth list [provider] [--signed-out] [--ids] [--json]` | List stored profiles |
-| `halte current <provider>` | Print one email or `native` |
+| `halte current [provider]` | Show the account in use for every provider, or print one provider's email or `native` |
 | `halte auth status [provider] [--local] [--json]` | Compare managed selections with provider CLI identities |
-| `halte use --global [provider] [email-or-id]` | Save the default for all unpinned terminals |
-| `halte use [provider] [email-or-id]` | Pin a profile in the current integrated zsh terminal |
+| `halte use <provider> <email-or-id>` | Pin a profile in the current integrated zsh terminal |
+| `halte use <provider> --global <email-or-id>` | Save the default for all unpinned terminals |
 | `halte use <provider> --native` | Use the original environment here |
 | `halte use <provider> --reset` | Follow the global default again |
 | `halte use <provider> --global --native` | Use the original CLI environment |
-| `halte auth logout <provider> [email-or-id]` | Sign out a managed account |
+| `halte auth logout <provider> [email-or-id]` | Sign out a managed account, the selected one by default |
 | `halte auth remove <provider> <email-or-id> [--signed-out] [--yes]` | Delete one local profile and its history |
 | `halte doctor [provider]` | Check PATH, shell integration and storage |
 | `halte completion <shell>` | Generate a shell completion script |
@@ -23,12 +24,31 @@
 | `halte shell zsh` | Print the shell integration |
 | `halte run <provider> [args...]` | Launch a managed profile directly and forward arguments |
 | `halte shims <directory>` | Create Unix launchers for both providers |
-| `halte share <provider> on/off` | Use the default local history and selected settings |
-| `halte quota <provider> [--json]` | Show the selected account's usage windows |
-| `halte auto <provider> on/off` | Check limits before launching a conversation |
+| `halte quota [provider] [--json]` | Show the usage windows of each selected account |
+| `halte auto [provider] [on/off]` | Show or set limit checks before launching a conversation |
 | `halte --version` | Print the application version |
 
-Run `halte` for a quick overview and `halte auth --help` for account management. In a terminal, `halte auth login`, `halte use` and `halte use --global` can prompt for a provider. Use ↑/↓ and Enter to select or Esc to cancel.
+Commands are complete on their own and never prompt, so scripts can rely on them. Read-only commands without a provider show every provider. In a terminal, Halte prints trees and colors. When stdout is piped it prints tab-separated values. Set `NO_COLOR=1` to turn colors off.
+
+### Interactive screen
+
+Run `halte` to open a full-screen view of every provider with its accounts, quota and the account in use. Leave out a required argument, as in `halte use`, `halte auth login`, `halte auth logout`, `halte auth remove codex` or `halte run`, and the screen opens on that action instead. Outside a terminal these commands fail with the complete syntax.
+
+| Key | Action |
+|---|---|
+| ↑/↓ or k/j | Move between rows |
+| ←/→ or Tab | Switch provider |
+| Enter or Space | Use the account in this terminal, or run the screen's action |
+| g | Make it the global default |
+| r | Run the provider with this account |
+| a | Add an account (sign in) |
+| o | Sign out |
+| D or Delete | Remove the profile (asks y/N) |
+| ? | Show all keys |
+| Esc | Close the key list, cancel, or quit |
+| q | Quit |
+
+After an action Halte prints the equivalent command, for example `same as: halte use codex me@example.com`. Choosing an account for this terminal needs the zsh integration. Without it Halte prints the `export` line to evaluate yourself.
 
 For scripts, specify the provider and selection explicitly. Menus and errors go to stderr. A successful command exits with 0, a runtime error with 1 and invalid arguments with 2. For machine-readable results, try `halte auth list --json` or `halte config --json`.
 
@@ -66,19 +86,18 @@ A pin follows the shell and its child processes. Each provider has its own pin. 
 
 ## Shared history
 
-Close running clients before toggling sharing. Enable it **before** starting the conversation you want to continue. In the same project, with two signed-in profiles, try
+On Unix, every managed profile always uses the native provider home (`~/.codex` or `~/.claude`) for local history and selected settings. There is no setting to turn this off. A conversation started under one account appears in the resume list of every other account. In the same project, with two signed-in profiles, try
 
 ```sh
-halte share codex on
 halte use codex --global personal@example.com
 halte run codex
 halte use codex --global work@example.com
 halte run codex resume --last
 ```
 
-For Claude use `halte share claude on` and `halte run claude --continue`. Switching affects future launches. A provider can still restrict access to an existing conversation or its remote resources.
+For Claude use `halte run claude --continue`. Switching affects future launches. A provider can still restrict access to an existing conversation or its remote resources.
 
-**Sharing is on by default on Unix**, including after upgrading if there is no saved sharing preference. Close clients before upgrading. To keep profiles isolated, switch sharing off before the first managed launch. All managed profiles for that provider can see the shared local files, including transcripts from the default home. Existing private histories stay separate. Use `halte share codex off` or `halte share claude off` to restore them. Deleting a profile deletes its private backups. See [storage details](storage.md#workspace-sharing).
+Close clients before upgrading. A profile joins the native home on its first managed launch. Entries the profile already had move beside its data under isolated-* names and are not merged. Deleting a profile deletes those backups. See [storage details](storage.md#workspace-sharing).
 
 ## Usage and automatic selection
 

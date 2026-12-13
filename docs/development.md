@@ -4,7 +4,15 @@
 
 ## Rust workspace
 
-The [workspace](../Cargo.toml) contains two packages. The [halte binary](../crates/halte-cli/src/main.rs) owns the terminal interface. The [halte-core library](../crates/halte-core/src/lib.rs) provides account operations. In Rust source the library name is `halte_core`.
+The [workspace](../Cargo.toml) separates the application core from its interfaces, so another interface such as a desktop app can reuse the core without the terminal code.
+
+| Package | Layer | Depends on |
+|---|---|---|
+| [halte-core](../crates/halte-core/src/lib.rs) | Account, selection, quota and sharing rules. [overview.rs](../crates/halte-core/src/overview.rs) gives every interface the same snapshot of accounts and selections. No terminal or UI code. | — |
+| [halte-tui](../crates/halte-tui/src/lib.rs) | Full-screen interface built with ratatui. Returns the user's choice instead of touching the shell. | halte-core |
+| [halte-cli](../crates/halte-cli/src/main.rs) | The `halte` binary: argument parsing, plain and pretty output, shell integration. Opens the TUI for incomplete commands and carries out its result. | halte-core, halte-tui |
+
+Keep rules in halte-core and presentation in the interface packages. An interface never writes provider or selection files directly.
 
 ### Trace a command
 
