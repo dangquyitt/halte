@@ -1,3 +1,3 @@
 [workspace]
-members = ["crates/halte-core", "crates/halte"]
+members = ["crates/halte-core", "crates/halte-tui", "crates/halte"]
 resolver = "3"
