@@ -81,14 +81,13 @@ test "$(codex resume --last)" = "prior chat:b@example.com"
 for p in codex claude; do
     test "$(halte current "$p")" = b@example.com
     halte auto "$p" off
-    halte share "$p" on
     halte auth remove "$p" a@example.com --yes
-    halte share "$p" off
 done
+if halte share codex on; then exit 5; fi
 test -f "$HOME/.codex/sessions/chat"
 test -f "$HOME/.claude/projects/chat"
 test "$(codex)" = b@example.com
-test "$(codex config)" = 'cli_auth_credentials_store = "file"'
+test "$(codex config)" = 'cli_auth_credentials_store = "auto"'
 test "$(cat "$HOME/.codex/config.toml")" = 'cli_auth_credentials_store = "auto"'
 test "$(claude)" = b@example.com
 eval "$(halte use claude b@example.com)"

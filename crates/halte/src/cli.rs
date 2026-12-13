@@ -91,8 +91,6 @@ pub enum Command {
         #[arg(value_enum)]
         shell: clap_complete::Shell,
     },
-    /// Share local history and settings with the default provider home (Unix)
-    Share { provider: Provider, mode: Mode },
     /// Create codex and claude launchers in a new or empty directory on PATH
     Shims { directory: std::path::PathBuf },
     /// Report usage limits for the selected profile

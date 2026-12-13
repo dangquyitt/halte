@@ -1,36 +1,12 @@
 //! Share a narrow set of workspace paths. Authentication stays with the provider.
-use crate::{accounts::Accounts, provider::Provider, storage};
+use crate::{accounts::Accounts, provider::Provider};
 use std::{
     fs, io,
     path::{Path, PathBuf},
 };
 
 impl Accounts {
-    /// Link workspace paths to the default home. Disable to restore isolated paths.
-    pub fn share(&self, enabled: bool) -> io::Result<()> {
-        let _lock = self.store.lock()?;
-        let marker = self.options.with_extension("shared");
-        let root = self.shared_home()?;
-        let profiles = self.list()?;
-        if !enabled && !self.enabled("shared")? {
-            return Ok(());
-        }
-        let mut changed = Vec::new();
-        for p in &profiles {
-            if let Err(error) = self
-                .store
-                .data_dir(p)
-                .and_then(|data| self.links(&data, &root, enabled, &mut changed))
-            {
-                return undo(changed, error);
-            }
-        }
-        if let Err(error) = storage::save(&marker, if enabled { "on" } else { "off" }) {
-            return undo(changed, error);
-        }
-        Ok(())
-    }
-
+    #[cfg(unix)]
     fn shared_home(&self) -> io::Result<PathBuf> {
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
@@ -40,13 +16,8 @@ impl Accounts {
     }
 
     #[cfg(unix)]
-    fn links(
-        &self,
-        data: &Path,
-        root: &Path,
-        enabled: bool,
-        changes: &mut Vec<Change>,
-    ) -> io::Result<()> {
+    fn link_native(&self, data: &Path, root: &Path, changes: &mut Vec<Link>) -> io::Result<()> {
+        use crate::storage;
         let (dirs, files): (&[&str], &[&str]) = match self.provider {
             Provider::Claude => (
                 &[
@@ -77,68 +48,84 @@ impl Accounts {
                 ],
             ),
         };
-        if enabled && !root.try_exists()? {
+        if !root.try_exists()? {
             storage::private_dir(root)?;
         }
-        if enabled && !root.is_dir() {
+        if !root.is_dir() {
             return Err(io::Error::other("invalid provider home"));
         }
         for &name in dirs.iter().chain(files) {
             let target = root.join(name);
             let local = data.join(name);
-            let backup = data.with_file_name(format!("isolated-{name}"));
-            let linked = local.read_link().is_ok_and(|p| p == target);
-            if enabled {
-                if dirs.contains(&name) && !target.try_exists()? {
-                    storage::private_dir(&target)?;
-                }
-                if files.contains(&name) && !target.try_exists()? {
-                    if matches!(
-                        name,
-                        "config.toml" | "settings.json" | "CLAUDE.md" | "AGENTS.md"
-                    ) {
-                        continue;
-                    }
-                    use std::os::unix::fs::OpenOptionsExt;
-                    fs::OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .mode(0o600)
-                        .open(&target)?;
-                }
-                if (dirs.contains(&name) && !target.is_dir())
-                    || (files.contains(&name) && !target.is_file())
-                {
-                    return Err(io::Error::other(format!(
-                        "unexpected type for {}",
-                        target.display()
-                    )));
-                }
-            }
-            if linked == enabled {
-                if !enabled && backup.symlink_metadata().is_ok() {
-                    return Err(io::Error::other(format!(
-                        "shared link changed, inspect {}",
-                        local.display()
-                    )));
-                }
+            if local.read_link().is_ok_and(|p| p == target) {
                 continue;
             }
-            let change = Change {
+            if dirs.contains(&name) && !target.try_exists()? {
+                storage::private_dir(&target)?;
+            }
+            if files.contains(&name) && !target.try_exists()? {
+                if matches!(
+                    name,
+                    "config.toml" | "settings.json" | "CLAUDE.md" | "AGENTS.md"
+                ) {
+                    continue;
+                }
+                use std::os::unix::fs::OpenOptionsExt;
+                fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(&target)?;
+            }
+            if (dirs.contains(&name) && !target.is_dir())
+                || (files.contains(&name) && !target.is_file())
+            {
+                return Err(io::Error::other(format!(
+                    "unexpected type for {}",
+                    target.display()
+                )));
+            }
+            let link = Link {
+                backup: data.with_file_name(format!("isolated-{name}")),
                 local,
-                backup,
                 target,
-                enabled,
             };
-            change.apply(enabled)?;
-            changes.push(change);
+            link.create()?;
+            changes.push(link);
         }
         Ok(())
     }
 
-    #[cfg(not(unix))]
-    fn links(&self, _: &Path, _: &Path, _: bool, _: &mut Vec<Change>) -> io::Result<()> {
-        Err(io::Error::other("sharing requires Unix"))
+    #[cfg(unix)]
+    fn share_native(&self, profile: &crate::Profile, data: &Path) -> io::Result<()> {
+        // Concurrent terminals may both need to initialize shared links.
+        // Bound the wait because login also holds this lock during browser auth.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+        let _lock = loop {
+            match self.store.lock() {
+                Err(e)
+                    if e.kind() == io::ErrorKind::WouldBlock
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                result => break result?,
+            }
+        };
+        if self.current()?.is_none_or(|p| p.id != profile.id) {
+            return Err(io::Error::other("selection changed; retry the launch"));
+        }
+        let mut links = Vec::new();
+        let linked = self
+            .shared_home()
+            .and_then(|root| self.link_native(data, &root, &mut links));
+        if let Err(error) = linked {
+            for link in links.into_iter().rev() {
+                link.remove()?;
+            }
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub(crate) fn launch_data(&self, args: &[std::ffi::OsString]) -> io::Result<Option<PathBuf>> {
@@ -163,94 +150,60 @@ impl Accounts {
             profile = self.choose_available(profile)?;
         }
         let data = self.store.data_dir(&profile)?;
-        if self.enabled("shared")? {
-            // Concurrent terminals may both need to initialize shared links.
-            // Bound the wait because login also holds this lock during browser auth.
-            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
-            let _lock = loop {
-                match self.store.lock() {
-                    Err(e)
-                        if e.kind() == io::ErrorKind::WouldBlock
-                            && std::time::Instant::now() < deadline =>
-                    {
-                        std::thread::sleep(std::time::Duration::from_millis(10));
-                    }
-                    result => break result?,
-                }
-            };
-            if self.current()?.is_none_or(|p| p.id != profile.id) {
-                return Err(io::Error::other("selection changed; retry the launch"));
-            }
-            if self.enabled("shared")? {
-                let mut changes = Vec::new();
-                if let Err(e) = self.links(&data, &self.shared_home()?, true, &mut changes) {
-                    return undo(changes, e).map(|_| None);
-                }
-            }
-        }
+        #[cfg(unix)]
+        self.share_native(&profile, &data)?;
         Ok(Some(data))
     }
 
     pub(crate) fn enabled(&self, option: &str) -> io::Result<bool> {
         match fs::read_to_string(self.options.with_extension(option)) {
             Ok(value) => Ok(value == "on"),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(cfg!(unix) && option == "shared"),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(e) => Err(e),
         }
     }
 }
 
-struct Change {
+#[cfg(unix)]
+struct Link {
     local: PathBuf,
     backup: PathBuf,
     target: PathBuf,
-    enabled: bool,
 }
-impl Change {
-    #[cfg(unix)]
-    fn apply(&self, enable: bool) -> io::Result<()> {
+
+#[cfg(unix)]
+impl Link {
+    fn create(&self) -> io::Result<()> {
         use std::os::unix::fs::symlink;
         let Self {
             local,
             backup,
             target,
-            ..
         } = self;
-        if enable {
-            if local.is_symlink() || backup.symlink_metadata().is_ok() {
-                return Err(io::Error::other(format!(
-                    "refusing to replace {}",
-                    local.display()
-                )));
-            }
-            let exists = local.try_exists()?;
+        if local.is_symlink() || backup.symlink_metadata().is_ok() {
+            return Err(io::Error::other(format!(
+                "refusing to replace {}",
+                local.display()
+            )));
+        }
+        let exists = local.try_exists()?;
+        if exists {
+            fs::rename(local, backup)?;
+        }
+        if let Err(e) = symlink(target, local) {
             if exists {
-                fs::rename(local, backup)?;
+                fs::rename(backup, local)?;
             }
-            if let Err(e) = symlink(target, local) {
-                if exists {
-                    fs::rename(backup, local)?;
-                }
-                return Err(e);
-            }
-        } else {
-            if local.read_link()? != *target {
-                return Err(io::Error::other("unexpected shared link"));
-            }
-            let restore = backup.try_exists()?;
-            fs::remove_file(local)?;
-            if restore && let Err(e) = fs::rename(backup, local) {
-                symlink(target, local)?;
-                return Err(e);
-            }
+            return Err(e);
         }
         Ok(())
     }
-}
-fn undo(changes: Vec<Change>, error: io::Error) -> io::Result<()> {
-    #[cfg(unix)]
-    for change in changes.into_iter().rev() {
-        change.apply(!change.enabled)?;
+
+    fn remove(&self) -> io::Result<()> {
+        fs::remove_file(&self.local)?;
+        if self.backup.try_exists()? {
+            fs::rename(&self.backup, &self.local)?;
+        }
+        Ok(())
     }
-    Err(error)
 }

@@ -12,10 +12,9 @@ pub(super) fn login(data: &Path) -> io::Result<()> {
     provider.authenticate(data, "login", &["auth", "login", "--claudeai"])
 }
 
-pub(super) fn read_account(data: &Path) -> io::Result<Option<Value>> {
-    let mut child = Provider::Claude
-        .command(Some(data))?
-        .current_dir(data)
+pub(super) fn read_account(data: Option<&Path>) -> io::Result<Option<Value>> {
+    let mut command = Provider::Claude.query_command(data)?;
+    let mut child = command
         .args(["auth", "status", "--json"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

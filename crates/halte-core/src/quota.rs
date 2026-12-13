@@ -10,7 +10,7 @@ use std::{
 };
 
 /// Usage reported by a provider for one limit window.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Window {
     /// Provider window label.
     pub name: String,
@@ -18,6 +18,25 @@ pub struct Window {
     pub used: f64,
     /// Reset time in Unix seconds.
     pub reset: Option<u64>,
+}
+
+impl Window {
+    /// Human-readable window length, such as `5-hour` or `weekly`.
+    pub fn label(&self) -> &str {
+        match self.name.as_str() {
+            "five_hour" | "primary" => "5-hour",
+            "seven_day" | "secondary" => "weekly",
+            other => other,
+        }
+    }
+}
+
+/// Usage saved by an earlier check, with the Unix time it was observed.
+pub struct CachedQuota {
+    /// Unix seconds when the provider reported these windows.
+    pub observed: u64,
+    /// Windows as reported at that time.
+    pub windows: Vec<Window>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -70,6 +89,11 @@ impl Accounts {
         )
     }
 
+    /// Report whether quota checks run before managed launches.
+    pub fn auto_enabled(&self) -> io::Result<bool> {
+        self.enabled("auto")
+    }
+
     /// Record only numeric Claude usage fields, tied to the launching profile.
     pub fn record_usage(&self, input: impl Read) -> io::Result<()> {
         if self.provider != Provider::Claude {
@@ -103,18 +127,64 @@ impl Accounts {
 
     /// Read the selected managed account's usage. Never infer zero from missing data.
     pub fn quota(&self) -> io::Result<Vec<Window>> {
-        self.usage(
-            &self
-                .current()?
-                .ok_or_else(|| io::Error::other("select a managed account first"))?,
-        )
+        match (self.current()?, self.provider) {
+            (Some(profile), _) => self.usage(&profile),
+            (None, Provider::Codex) => {
+                let account = codex::query(None, true)?
+                    .ok_or_else(|| io::Error::other("the system Codex login is signed out"))?;
+                windows(&account["limits"], false)
+            }
+            (None, Provider::Claude) => Err(io::Error::other(
+                "Claude usage is recorded only for Halte profiles",
+            )),
+        }
+    }
+
+    fn snapshot_path(&self, data: &Path) -> std::path::PathBuf {
+        data.with_file_name(match self.provider {
+            Provider::Codex => "quota.json",
+            Provider::Claude => "usage.json",
+        })
+    }
+
+    /// Return the last usage saved for the selected profile without contacting the provider.
+    ///
+    /// Snapshots with a window that has already reset are ignored.
+    ///
+    /// # Errors
+    ///
+    /// The selection or the profile directory could not be read.
+    pub fn cached_quota(&self) -> io::Result<Option<CachedQuota>> {
+        let Some(profile) = self.current()? else {
+            return Ok(None);
+        };
+        let path = self.snapshot_path(&self.store.data_dir(&profile)?);
+        let Ok(raw) = fs::read(path) else {
+            return Ok(None);
+        };
+        let Ok(snapshot) = serde_json::from_slice::<Snapshot>(&raw) else {
+            return Ok(None);
+        };
+        let now = now();
+        if snapshot.windows.is_empty()
+            || snapshot
+                .windows
+                .iter()
+                .any(|w| w.reset.is_some_and(|t| t <= now))
+        {
+            return Ok(None);
+        }
+        Ok(Some(CachedQuota {
+            observed: snapshot.observed,
+            windows: snapshot.windows,
+        }))
     }
 
     fn usage(&self, p: &Profile) -> io::Result<Vec<Window>> {
         let data = self.store.data_dir(p)?;
         match self.provider {
             Provider::Codex => {
-                let account = codex::query(&data, true)?
+                let account = codex::query(Some(&data), true)?
                     .ok_or_else(|| io::Error::other("Codex signed out"))?;
                 if !account["email"]
                     .as_str()
@@ -122,10 +192,19 @@ impl Accounts {
                 {
                     return Err(io::Error::other("Codex identity mismatch"));
                 }
-                windows(&account["limits"], false)
+                let windows = windows(&account["limits"], false)?;
+                let snapshot = Snapshot {
+                    observed: now(),
+                    windows: windows.clone(),
+                };
+                storage::save(
+                    &self.snapshot_path(&data),
+                    &serde_json::to_string(&snapshot)?,
+                )?;
+                Ok(windows)
             }
             Provider::Claude => {
-                let raw=fs::read(data.with_file_name("usage.json")).map_err(|_| {
+                let raw = fs::read(self.snapshot_path(&data)).map_err(|_| {
                     io::Error::other("no usage yet; configure halte quota claude --record in the Claude status line")
                 })?;
                 let report: Snapshot = serde_json::from_slice(&raw)?;

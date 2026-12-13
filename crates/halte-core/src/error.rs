@@ -10,6 +10,8 @@ use std::fmt;
 pub enum AccountError {
     /// An active profile already has this email for the provider.
     Duplicate,
+    /// The provider's own default login already uses this email.
+    SystemLogin,
     /// No profile in the requested set matches the selector.
     Unknown,
     /// More than one profile matches the selector. Use a profile ID.
@@ -26,6 +28,7 @@ impl fmt::Display for AccountError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Duplicate => "this account already has a profile",
+            Self::SystemLogin => "this account is already the system login",
             Self::Unknown => "account not found",
             Self::Ambiguous => "multiple profiles match this account",
             Self::NoSelection => "no Halte profile selected",
