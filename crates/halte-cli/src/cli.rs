@@ -85,7 +85,7 @@ pub enum Command {
         )
     )]
     Auth(Auth),
-    /// Save the default for future Halte launches
+    /// Set the default for Halte and the original CLI
     #[command(
         after_help = "Examples:\n  halte use codex work@example.com\n  halte use claude --native"
     )]

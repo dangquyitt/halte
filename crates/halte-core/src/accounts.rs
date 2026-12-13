@@ -133,6 +133,8 @@ impl Accounts {
     /// Start the official login flow and save a new managed profile.
     ///
     /// The first login becomes the default unless native mode was selected explicitly.
+    /// When Codex confirms its local CLI is signed out, move the first login
+    /// there too. The returned ID still identifies the retained profile.
     ///
     /// # Errors
     ///
@@ -141,29 +143,34 @@ impl Accounts {
         // Two concurrent logins could otherwise pass the duplicate check
         // before either one publishes its metadata.
         let _lock = self.store.lock()?;
-        self.store.create(|path| {
+        let mut activate = false;
+        let profile = self.store.create(|path| {
             let email = self.provider.login(path, method)?;
-            if self
-                .list()?
+            let existing = self.list()?;
+            if existing
                 .iter()
                 .any(|p| p.email.eq_ignore_ascii_case(&email))
             {
                 return Err(AccountError::Duplicate.into());
             }
-            if self
-                .provider
-                .native_email()
-                .ok()
-                .flatten()
-                .is_some_and(|native| native.eq_ignore_ascii_case(&email))
-            {
-                return Err(AccountError::SystemLogin.into());
+            match self.provider.native_email() {
+                Ok(Some(native)) if native.eq_ignore_ascii_case(&email) => {
+                    return Err(AccountError::SystemLogin.into());
+                }
+                Ok(None) => activate = self.provider == Provider::Codex && existing.is_empty(),
+                _ => {}
             }
             Ok(email)
-        })
+        })?;
+        if activate {
+            self.activate_codex(&profile).map_err(|e| {
+                io::Error::other(format!("Codex login saved, but local activation failed: {e}. Check codex login status and halte current codex"))
+            })?;
+        }
+        Ok(profile)
     }
 
-    fn resolve(&self, selector: &str) -> io::Result<Profile> {
+    pub(crate) fn resolve(&self, selector: &str) -> io::Result<Profile> {
         self.resolve_in(selector, ProfileState::Active)
     }
 
@@ -188,19 +195,6 @@ impl Accounts {
     pub fn select_native(&self) -> io::Result<()> {
         let _lock = self.store.lock()?;
         self.store.select_native()
-    }
-
-    /// Select a profile by ID or unique email for future launches.
-    ///
-    /// # Errors
-    ///
-    /// The selector is unknown or ambiguous, data is missing or the selection cannot be
-    /// updated.
-    pub fn select(&self, selector: &str) -> io::Result<()> {
-        let _lock = self.store.lock()?;
-        let profile = self.resolve(selector)?;
-        self.store.data_dir(&profile)?;
-        self.store.select(&profile.id)
     }
 
     /// Run the provider with its saved selection or a one-off override.
@@ -250,7 +244,7 @@ impl Accounts {
         // which profile the user is about to delete.
         confirm(&profile)?;
         self.store.remove(&profile)?;
-        self.replace_default(&profile)
+        self.replace_default(profile.is_default)
     }
 
     /// Sign out a profile by email or ID, or the selected profile for `None`. Keep local history.
@@ -276,22 +270,102 @@ impl Accounts {
             None => self.current()?.ok_or(AccountError::NoSelection)?,
         };
         let data = self.store.data_dir(&profile)?;
-        self.provider.logout(&data)?;
+        self.provider.logout(Some(&data))?;
         self.store.mark_signed_out(&profile)?;
-        self.replace_default(&profile)
+        self.replace_default(profile.is_default)
     }
 
-    fn replace_default(&self, profile: &Profile) -> io::Result<Option<Profile>> {
-        if !profile.is_default {
+    /// Sign out the original CLI only if it still reports the confirmed email.
+    /// Always promote the next distinct login. Recheck the displayed choice under lock.
+    ///
+    /// # Errors
+    ///
+    /// The identity changed, logout failed or the selection could not be updated.
+    pub fn logout_native(&self, expected: &str, confirmed: Option<(&str, &str)>) -> io::Result<()> {
+        let _lock = self.store.lock()?;
+        let candidate = self
+            .list()?
+            .into_iter()
+            .filter(|p| !p.email.eq_ignore_ascii_case(expected))
+            .min_by_key(|p| !p.is_default);
+        if candidate
+            .as_ref()
+            .map(|p| (p.id.as_str(), p.email.as_str()))
+            != confirmed
+        {
+            return Err(io::Error::other(
+                "replacement changed, refresh the account list",
+            ));
+        }
+        if let Some(profile) = &candidate {
+            self.check_candidate(profile)?;
+        }
+        let was_default = self.current()?.is_none();
+        if !self
+            .provider
+            .native_email()?
+            .is_some_and(|email| email.eq_ignore_ascii_case(expected))
+        {
+            return Err(io::Error::other(
+                "login changed, refresh accounts before signing out",
+            ));
+        }
+        self.provider.logout(None)?;
+        self.replace_default(was_default)?;
+        self.remember_system_login(None)?;
+        if let Some(profile) = candidate {
+            self.install_login(&profile).map_err(|e| {
+                io::Error::other(format!(
+                    "signed out, but could not activate the next login: {e}"
+                ))
+            })?;
+        }
+        Ok(())
+    }
+
+    fn replace_default(&self, was_default: bool) -> io::Result<Option<Profile>> {
+        if !was_default {
             return Ok(None);
         }
+        if let Some(mut next) = self.list()?.into_iter().next() {
+            self.store.select(&next.id)?;
+            next.is_default = true;
+            return Ok(Some(next));
+        }
+        match self.store.clear_selection() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            result => result.map(|_| None),
+        }
+    }
+}
 
-        let Some(mut next) = self.list()?.into_iter().next() else {
-            self.store.clear_selection()?;
-            return Ok(None);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fallback_only_replaces_the_departing_default() -> io::Result<()> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target")
+            .join(format!("fallback-{}", std::process::id()));
+        let paths = AppPaths {
+            config: root.join("config"),
+            data: root.join("data"),
+            state: root.join("state"),
+            cache: root.join("cache"),
         };
-        self.store.select(&next.id)?;
-        next.is_default = true;
-        Ok(Some(next))
+        paths.ensure_directories()?;
+        let accounts = Accounts::new(&paths, Provider::Codex);
+        accounts.select_native()?;
+        assert!(accounts.replace_default(true)?.is_none());
+        let b = accounts.store.create(|_| Ok("b@example.com".into()))?;
+        assert!(b.is_default);
+        let a = accounts.store.create(|_| Ok("a@example.com".into()))?;
+        assert!(accounts.replace_default(false)?.is_none());
+        assert_eq!(accounts.current()?.unwrap().id, b.id);
+        accounts.select_native()?;
+        assert_eq!(accounts.replace_default(true)?.unwrap().id, a.id);
+        assert_eq!(accounts.current()?.unwrap().id, a.id);
+        std::fs::remove_dir_all(root)
     }
 }

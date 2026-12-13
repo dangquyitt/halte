@@ -45,10 +45,14 @@ pub fn execute(command: Command, account: Option<&str>, out: &mut impl Write) ->
             if native {
                 accounts.select_native()
             } else {
-                accounts.select(&required(
+                let synced = accounts.select(&required(
                     selector,
                     "specify an email, a profile ID or --native",
-                )?)
+                )?)?;
+                if !synced {
+                    eprintln!("Local CLI unavailable. Only the Halte default changed.");
+                }
+                Ok(())
             }
         }
         Command::Current {

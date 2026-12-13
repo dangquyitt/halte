@@ -180,7 +180,20 @@ impl Accounts {
     /// Codex asks its app server. Claude reuses a reading younger than ten minutes
     /// and otherwise asks Anthropic's OAuth usage endpoint, honoring rate limits.
     pub fn quota(&self) -> io::Result<Vec<Window>> {
-        match (self.current()?, self.provider) {
+        self.read_quota(self.current()?)
+    }
+
+    /// Read usage without switching defaults. None selects the original CLI.
+    ///
+    /// # Errors
+    ///
+    /// The profile is unavailable or the provider could not report usage.
+    pub fn quota_for(&self, id: Option<&str>) -> io::Result<Vec<Window>> {
+        self.read_quota(id.map(|id| self.resolve(id)).transpose()?)
+    }
+
+    fn read_quota(&self, profile: Option<Profile>) -> io::Result<Vec<Window>> {
+        match (profile, self.provider) {
             (Some(profile), Provider::Codex) => self.usage(&profile),
             (None, Provider::Codex) => {
                 let account = codex::query(None, true)?
@@ -248,7 +261,20 @@ impl Accounts {
     ///
     /// The selection or the profile directory could not be read.
     pub fn cached_quota(&self) -> io::Result<Option<CachedQuota>> {
-        let path = match self.current()? {
+        self.read_cache(self.current()?)
+    }
+
+    /// Read cached usage for a profile or the original CLI without switching defaults.
+    ///
+    /// # Errors
+    ///
+    /// The profile or its data directory is unavailable.
+    pub fn cached_quota_for(&self, id: Option<&str>) -> io::Result<Option<CachedQuota>> {
+        self.read_cache(id.map(|id| self.resolve(id)).transpose()?)
+    }
+
+    fn read_cache(&self, profile: Option<Profile>) -> io::Result<Option<CachedQuota>> {
+        let path = match profile {
             Some(profile) => self.snapshot_path(&self.store.data_dir(&profile)?),
             None => self.options.with_extension("quota"),
         };
