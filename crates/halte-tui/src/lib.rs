@@ -12,7 +12,7 @@ use halte_core::provider::Provider;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::cursor::{Hide, Show};
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{self, Event};
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
@@ -30,7 +30,6 @@ pub fn run(screen: Screen) -> io::Result<Option<Outcome>> {
     let paths = AppPaths::discover()?;
     let snapshots = overview(&paths)?;
     let mut app = App::new(screen, sections(&paths, &snapshots, &[]));
-    app.message = stale_pins(&snapshots);
     let (sender, receiver) = channel();
     fetch_quota(&app, &sender);
     fetch_native(&app, &sender);
@@ -46,10 +45,10 @@ struct Session {
 
 impl Session {
     fn start() -> io::Result<Self> {
-        enable_raw_mode()?;
         let session = Session {
             terminal: Terminal::new(CrosstermBackend::new(io::stderr()))?,
         };
+        enable_raw_mode()?;
         execute!(io::stderr(), EnterAlternateScreen, Hide)?;
         Ok(session)
     }
@@ -95,15 +94,16 @@ fn sections(paths: &AppPaths, snapshots: &[Overview], previous: &[Section]) -> V
                     .flatten()
                     .map(|c| (usage(c.windows), c.observed)),
             };
-            let native = kept.map_or(Native::Loading, |s| s.native.clone());
+            let native = previous
+                .iter()
+                .find(|section| section.provider == snapshot.provider)
+                .map_or(Native::Loading, |s| s.native.clone());
             let kept = kept.map(|s| s.quota.clone());
             Section {
                 provider: snapshot.provider,
                 active: snapshot.active.iter().map(account).collect(),
                 retained: snapshot.retained.iter().map(account).collect(),
                 effective: snapshot.effective.clone(),
-                global: snapshot.global.clone(),
-                pinned: snapshot.pinned,
                 auto: snapshot.auto,
                 quota: kept.unwrap_or(
                     if snapshot.effective.is_some() || snapshot.provider == Provider::Codex {
@@ -119,25 +119,8 @@ fn sections(paths: &AppPaths, snapshots: &[Overview], previous: &[Section]) -> V
         .collect()
 }
 
-fn stale_pins(snapshots: &[Overview]) -> Option<(Level, String)> {
-    let stale: Vec<&str> = snapshots
-        .iter()
-        .filter(|s| s.stale_pin)
-        .map(|s| s.provider.as_str())
-        .collect();
-    (!stale.is_empty()).then(|| {
-        (
-            Level::Warn,
-            format!(
-                "this terminal is pinned to a removed {} profile · choose another",
-                stale.join(" and ")
-            ),
-        )
-    })
-}
-
 fn fetch_quota(app: &App, sender: &Sender<Report>) {
-    for section in &app.sections {
+    for section in app.visible() {
         if section.quota != Quota::Loading {
             continue;
         }
@@ -155,7 +138,7 @@ fn fetch_quota(app: &App, sender: &Sender<Report>) {
 }
 
 fn fetch_native(app: &App, sender: &Sender<Report>) {
-    for section in &app.sections {
+    for section in app.visible() {
         if section.native != Native::Loading {
             continue;
         }
@@ -200,28 +183,28 @@ fn event_loop(
         let Event::Key(key) = event::read()? else {
             continue;
         };
-        if key.kind != KeyEventKind::Press {
-            continue;
-        }
-        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
-            return Ok(None);
-        }
-        let (result, exit) = match app.key(key.code) {
+        let (result, exit) = match app.handle_key(key)? {
             Effect::Stay => continue,
             Effect::Quit => return Ok(None),
             Effect::Exit(outcome) => return Ok(Some(outcome)),
-            Effect::Global {
+            Effect::SetDefault {
                 provider,
                 target,
                 exit,
             } => {
                 let result = paths
                     .ensure_directories()
-                    .and_then(|()| Accounts::new(paths, provider).select(target.selector()))
+                    .and_then(|()| {
+                        let accounts = Accounts::new(paths, provider);
+                        match &target {
+                            Target::Native => accounts.select_native(),
+                            Target::Profile(account) => accounts.select(&account.id),
+                        }
+                    })
                     .map(|()| Outcome::Done {
-                        summary: format!("{provider} global default is now {}", target.label()),
+                        summary: format!("{provider} default is now {}", target.label()),
                         command: format!(
-                            "halte use {provider} --global {}",
+                            "halte use {provider} {}",
                             match &target {
                                 Target::Native => "--native",
                                 Target::Profile(account) => &account.email,

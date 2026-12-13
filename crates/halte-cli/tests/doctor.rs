@@ -21,7 +21,7 @@ fn doctor_checks_path_and_storage_without_creating_profiles() -> std::io::Result
     };
     let report = run(&["doctor", "codex"])?;
     assert!(report.status.success(), "{report:?}");
-    assert!(String::from_utf8_lossy(&report.stdout).contains("warn\tcodex zsh"));
+    assert!(String::from_utf8_lossy(&report.stdout).contains("ok\tcodex\t"));
     let all = run(&["doctor"])?;
     assert!(!all.status.success());
     assert!(String::from_utf8_lossy(&all.stdout).contains("error\tclaude"));

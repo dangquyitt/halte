@@ -336,11 +336,8 @@ fn item_line(section: &Section, item: &Item, selected: bool, width: u16) -> Line
         ),
     };
     let mut tags = vec![];
-    if effective && section.pinned {
-        tags.push("here");
-    }
-    if section.is_global(item) {
-        tags.push("global");
+    if effective {
+        tags.push("default");
     }
     if matches!(item, Item::Retained(_)) {
         tags.push("signed out");
@@ -440,7 +437,7 @@ fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
                 Style::new().add_modifier(Modifier::BOLD),
             ),
             Span::styled(
-                " and its local history? ",
+                " and its private data? ",
                 warn().add_modifier(Modifier::BOLD),
             ),
             Span::styled("y", accent()),
@@ -537,8 +534,6 @@ mod tests {
                 .collect(),
             retained: vec![],
             effective: emails.first().map(|e| e.to_string()),
-            global: emails.first().map(|e| e.to_string()),
-            pinned: true,
             auto: false,
             quota,
             cached: None,
@@ -606,12 +601,13 @@ mod tests {
         let codex = text.lines().find(|l| l.contains(">_ Codex")).unwrap();
         assert!(codex.contains("✻ Claude Code"), "{text}");
         assert!(text.contains("▸ ● a@example.com"), "{text}");
-        assert!(text.contains("here · global"), "{text}");
+        assert!(text.contains("default"), "{text}");
         assert!(text.contains("system"), "{text}");
         assert!(text.contains("5-hour"), "{text}");
         assert!(text.contains("50%"), "{text}");
         assert!(text.contains("recorded only for Halte profiles"), "{text}");
         assert!(text.contains("○ me@example.com"), "{text}");
+        assert!(text.contains("space set default"), "{text}");
         assert!(text.contains("? more"), "{text}");
         assert!(text.contains("q quit"), "{text}");
     }
@@ -635,8 +631,9 @@ mod tests {
         let text = screen_text(&app, 100, 40);
         for expected in [
             "Keys",
-            "switch provider",
-            "set as global default",
+            "next provider",
+            "shift+tab",
+            "set as default and stay",
             "add an account",
             "remove profile",
             "any key closes",

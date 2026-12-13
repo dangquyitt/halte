@@ -22,9 +22,7 @@ fn suggestion(error: &io::Error) -> Option<&'static str> {
     }
     let cause = error.get_ref()?.downcast_ref::<AccountError>()?;
     Some(match cause {
-        AccountError::Duplicate => {
-            "select the existing profile with 'halte use <provider> --global'"
-        }
+        AccountError::Duplicate => "select the existing profile with 'halte use <provider>'",
         AccountError::SystemLogin => {
             "use it without a profile through 'halte use <provider> --native'"
         }
@@ -34,7 +32,7 @@ fn suggestion(error: &io::Error) -> Option<&'static str> {
             "sign in with 'halte auth login <provider>' or select an existing profile"
         }
         AccountError::Unavailable | AccountError::MissingData => {
-            "choose a profile with 'halte use <provider>' or clear the pin with 'halte use <provider> --reset'"
+            "choose a profile with 'halte use <provider>'"
         }
     })
 }

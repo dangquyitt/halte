@@ -168,7 +168,6 @@ pub fn quota(
 
 pub enum Level {
     Ok,
-    Warn,
     Error,
 }
 
@@ -185,7 +184,6 @@ pub fn checks(
     for (level, name, detail) in rows {
         let (symbol, tone) = match level {
             Level::Ok => ("✓", Tone::Good),
-            Level::Warn => ("!", Tone::Warn),
             Level::Error => ("✗", Tone::Bad),
         };
         writeln!(
@@ -220,7 +218,7 @@ mod tests {
             TreeRow {
                 label: "a@example.com".into(),
                 selected: true,
-                tags: vec!["terminal", "global"],
+                tags: vec!["default", "system"],
                 detail: None,
             },
             TreeRow {
@@ -233,7 +231,7 @@ mod tests {
         let text = render(|out| tree(out, LOOK, &rows));
         assert_eq!(
             text,
-            "├── ● a@example.com     terminal · global\n└── ○ long@example.com\n"
+            "├── ● a@example.com     default · system\n└── ○ long@example.com\n"
         );
     }
 

@@ -71,10 +71,10 @@ fn isolated_subscription_logins() {
     }
     fs::remove_file(root.join("native-email")).unwrap();
     assert_eq!(run(&["auth", "list"], "", true).lines().count(), 3);
-    run(&["use", "--global", "codex", "b@example.com"], "", true);
-    run(&["use", "--global", "codex", "missing"], "", false);
-    assert_eq!(run(&["run", "codex"], "", true), "b@example.com");
-    assert_eq!(run(&["run", "claude"], "", true), "a@example.com");
+    run(&["use", "codex", "b@example.com"], "", true);
+    run(&["use", "codex", "missing"], "", false);
+    assert_eq!(run(&["codex"], "", true), "b@example.com");
+    assert_eq!(run(&["claude"], "", true), "a@example.com");
     let status: serde_json::Value =
         serde_json::from_str(&run(&["auth", "status", "--json"], "", true)).unwrap();
     assert_eq!(status[0]["email"], "b@example.com");
@@ -130,15 +130,15 @@ fn isolated_subscription_logins() {
     fs::write(legacy.join("data/email"), "a@example.com").unwrap();
     fs::write(legacy.join("account.json"), r#"{"email":"a@example.com"}"#).unwrap();
     assert!(run(&["auth", "list", "codex", "--ids"], "", true).contains(id));
-    run(&["use", "--global", "codex", "a@example.com"], "", false);
-    assert_eq!(run(&["run", "codex"], "", true), "b@example.com");
-    run(&["use", "--global", "codex", id], "", true);
-    assert_eq!(run(&["run", "codex"], "", true), "a@example.com");
+    run(&["use", "codex", "a@example.com"], "", false);
+    assert_eq!(run(&["codex"], "", true), "b@example.com");
+    run(&["use", "codex", id], "", true);
+    assert_eq!(run(&["codex"], "", true), "a@example.com");
     run(&["auth", "logout", "codex", "a@example.com"], "", false);
     run(&["auth", "logout", "codex", "missing"], "", false);
     assert!(!root.join("logout-path").exists());
     run(&["auth", "logout", "codex"], "reject", false);
-    assert_eq!(run(&["run", "codex"], "", true), "a@example.com");
+    assert_eq!(run(&["codex"], "", true), "a@example.com");
     run(&["auth", "logout", "codex", id], "", true);
     let data = std::path::PathBuf::from(fs::read_to_string(root.join("logout-path")).unwrap());
     assert!(data.ends_with(format!("{id}/data")));
@@ -152,7 +152,7 @@ fn isolated_subscription_logins() {
     );
     assert!(!data.exists());
     assert!(!run(&["auth", "list", "codex", "--ids"], "", true).contains(id));
-    assert_eq!(run(&["run", "codex"], "", true), "a@example.com");
+    assert_eq!(run(&["codex"], "", true), "a@example.com");
     run(&["auth", "logout", "codex", "b@example.com"], "", true);
     assert_eq!(
         run(&["auth", "list", "codex"], "", true),
@@ -160,12 +160,12 @@ fn isolated_subscription_logins() {
     );
     run(&["auth", "logout", "codex"], "", true);
     run(&["auth", "logout", "codex"], "", false);
-    run(&["run", "codex"], "", false);
-    assert_eq!(run(&["run", "claude"], "", true), "a@example.com");
+    run(&["codex"], "", false);
+    assert_eq!(run(&["claude"], "", true), "a@example.com");
     run(&["auth", "logout", "claude"], "", true);
     assert!(run(&["auth", "list"], "", true).is_empty());
     run(&["auth", "login", "codex"], "new@example.com", true);
-    assert_eq!(run(&["run", "codex"], "", true), "new@example.com");
+    assert_eq!(run(&["codex"], "", true), "new@example.com");
     let remove = ["auth", "remove", "codex", "new@example.com"];
     run(&remove, "", false);
     run(
@@ -173,7 +173,7 @@ fn isolated_subscription_logins() {
         "",
         false,
     );
-    assert_eq!(run(&["run", "codex"], "", true), "new@example.com");
+    assert_eq!(run(&["codex"], "", true), "new@example.com");
     run(&["auth", "login", "codex"], "second@example.com", true);
     run(
         &["auth", "remove", "codex", "new@example.com", "--yes"],

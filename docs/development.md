@@ -10,13 +10,13 @@ The [workspace](../Cargo.toml) separates the application core from its interface
 |---|---|---|
 | [halte-core](../crates/halte-core/src/lib.rs) | Account, selection, quota and sharing rules. [overview.rs](../crates/halte-core/src/overview.rs) gives every interface the same snapshot of accounts and selections. No terminal or UI code. | — |
 | [halte-tui](../crates/halte-tui/src/lib.rs) | Full-screen interface built with ratatui. Returns the user's choice instead of touching the shell. | halte-core |
-| [halte-cli](../crates/halte-cli/src/main.rs) | The `halte` binary: argument parsing, plain and pretty output, shell integration. Opens the TUI for incomplete commands and carries out its result. | halte-core, halte-tui |
+| [halte-cli](../crates/halte-cli/src/main.rs) | The `halte` binary: argument parsing, plain and pretty output, direct launches. Opens the TUI for incomplete commands and carries out its result. | halte-core, halte-tui |
 
 Keep rules in halte-core and presentation in the interface packages. An interface never writes provider or selection files directly.
 
 ### Trace a command
 
-Follow `halte use codex --global me@example.com` through these modules.
+Follow `halte use codex me@example.com` through these modules.
 
 1. [cli.rs](../crates/halte-cli/src/cli.rs) parses the arguments into `Command::Use`.
 2. [commands.rs](../crates/halte-cli/src/commands.rs) handles the CLI options and calls `Accounts::select`.
@@ -70,7 +70,7 @@ Cargo compiles the program and passes everything after `--` to it. Each line con
 cargo run --quiet -- config
 ```
 
-`halte config` prints the resolved storage directories as tab-separated rows. Both `config` and `auth list` are read-only. Login and global selection automatically create missing directories with Unix permissions of `0700`.
+`halte config` prints the resolved storage directories as tab-separated rows. Both `config` and `auth list` are read-only. Login and selection automatically create missing directories with Unix permissions of `0700`.
 
 [AppPaths](../crates/halte-core/src/paths.rs) calls `ProjectDirs::from("com", "halte", "Halte")` from the [directories crate](https://docs.rs/directories/6.0.0/directories/struct.ProjectDirs.html).
 

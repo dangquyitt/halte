@@ -1,5 +1,5 @@
 use halte_core::provider::Provider;
-use ratatui::crossterm::event::KeyCode;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
@@ -11,73 +11,56 @@ pub enum Level {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
     Home,
-    Use {
-        global: bool,
-        provider: Option<Provider>,
-    },
+    Use { provider: Option<Provider> },
     Login,
-    Logout {
-        provider: Option<Provider>,
-    },
-    Remove {
-        provider: Option<Provider>,
-    },
-    Run {
-        provider: Option<Provider>,
-    },
+    Logout { provider: Option<Provider> },
+    Remove { provider: Option<Provider> },
 }
 
 impl Screen {
     pub fn title(self) -> &'static str {
         match self {
             Screen::Home => "Accounts",
-            Screen::Use { global: false, .. } => "Switch for this terminal",
-            Screen::Use { global: true, .. } => "Switch the global default",
+            Screen::Use { .. } => "Set default",
             Screen::Login => "Sign in",
             Screen::Logout { .. } => "Sign out",
             Screen::Remove { .. } => "Remove a profile",
-            Screen::Run { .. } => "Launch",
         }
     }
 
     fn action(self) -> &'static str {
         match self {
-            Screen::Home | Screen::Use { global: false, .. } => "use here",
-            Screen::Use { global: true, .. } => "set global",
+            Screen::Home => "launch",
+            Screen::Use { .. } => "set default",
             Screen::Login => "sign in",
             Screen::Logout { .. } => "sign out",
             Screen::Remove { .. } => "remove",
-            Screen::Run { .. } => "run",
         }
     }
 
     pub fn hints(self) -> Vec<(&'static str, &'static str)> {
-        match self {
-            Screen::Home => vec![
-                ("enter", "use here"),
-                ("g", "global"),
-                ("r", "run"),
-                ("a", "add"),
-                ("?", "more"),
-                ("q", "quit"),
-            ],
-            _ => vec![
-                ("↑↓", "move"),
-                ("enter", self.action()),
-                ("?", "keys"),
-                ("esc", "cancel"),
-            ],
+        let mut hints = vec![("↑↓", "move")];
+        if self.provider().is_none() {
+            hints.push(("tab", "provider"));
         }
+        if self == Screen::Home {
+            hints.push(("space", "set default"));
+        }
+        hints.push(("enter", self.action()));
+        if self == Screen::Home {
+            hints.extend([("?", "more"), ("q", "quit")]);
+        } else {
+            hints.extend([("?", "keys"), ("esc", "cancel")]);
+        }
+        hints
     }
 
     pub fn keymap(self) -> Vec<(&'static str, Vec<(&'static str, &'static str)>)> {
-        let movement = (
-            "Move",
-            vec![
-                ("↑ ↓   k j", "previous / next row"),
-                ("← →   tab", "switch provider"),
-            ],
-        );
+        let mut keys = vec![("↑ ↓   k j", "move within provider (wraps)")];
+        if self.provider().is_none() {
+            keys.extend([("tab", "next provider"), ("shift+tab", "previous provider")]);
+        }
+        let movement = ("Move", keys);
         let other = (
             "Other",
             vec![
@@ -94,20 +77,15 @@ impl Screen {
             ],
         );
         if self != Screen::Home {
-            return vec![
-                movement,
-                ("Choose", vec![("enter  space", self.action())]),
-                other,
-            ];
+            return vec![movement, ("Choose", vec![("enter", self.action())]), other];
         }
         vec![
             movement,
             (
                 "Use",
                 vec![
-                    ("enter  space", "use in this terminal"),
-                    ("g", "set as global default"),
-                    ("r", "run the provider with it"),
+                    ("enter", "launch once"),
+                    ("space", "set as default and stay"),
                 ],
             ),
             (
@@ -127,8 +105,7 @@ impl Screen {
             Screen::Home | Screen::Login => None,
             Screen::Use { provider, .. }
             | Screen::Logout { provider }
-            | Screen::Remove { provider }
-            | Screen::Run { provider } => provider,
+            | Screen::Remove { provider } => provider,
         }
     }
 
@@ -136,10 +113,7 @@ impl Screen {
         matches!(
             (self, item),
             (Screen::Home, _)
-                | (
-                    Screen::Use { .. } | Screen::Run { .. },
-                    Item::Active(_) | Item::Native
-                )
+                | (Screen::Use { .. }, Item::Active(_) | Item::Native)
                 | (Screen::Login, Item::SignIn)
                 | (Screen::Logout { .. }, Item::Active(_))
                 | (Screen::Remove { .. }, Item::Active(_) | Item::Retained(_))
@@ -190,8 +164,6 @@ pub struct Section {
     pub active: Vec<Account>,
     pub retained: Vec<Account>,
     pub effective: Option<String>,
-    pub global: Option<String>,
-    pub pinned: bool,
     pub auto: bool,
     pub quota: Quota,
     pub cached: Option<(Vec<Usage>, u64)>,
@@ -236,17 +208,6 @@ impl Section {
             _ => false,
         }
     }
-
-    pub fn is_global(&self, item: &Item) -> bool {
-        match item {
-            Item::Active(account) => match &self.global {
-                Some(id) => *id == account.id,
-                None => self.is_system(account),
-            },
-            Item::Native => self.global.is_none(),
-            _ => false,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -268,21 +229,10 @@ impl Target {
             Target::Profile(account) => &account.email,
         }
     }
-
-    pub fn selector(&self) -> &str {
-        match self {
-            Target::Native => "--native",
-            Target::Profile(account) => &account.id,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    Pin {
-        provider: Provider,
-        target: Target,
-    },
     Login(Provider),
     Logout {
         provider: Provider,
@@ -303,7 +253,7 @@ pub enum Effect {
     Stay,
     Quit,
     Exit(Outcome),
-    Global {
+    SetDefault {
         provider: Provider,
         target: Target,
         exit: bool,
@@ -320,6 +270,8 @@ pub struct App {
     pub screen: Screen,
     pub sections: Vec<Section>,
     pub cursor: usize,
+    // Remember rows by identity since background updates can move them.
+    remembered: Vec<Entry>,
     pub confirm: Option<Entry>,
     pub message: Option<(Level, String)>,
     pub help: bool,
@@ -331,6 +283,7 @@ impl App {
             screen,
             sections,
             cursor: 0,
+            remembered: Vec::new(),
             confirm: None,
             message: None,
             help: false,
@@ -380,9 +333,34 @@ impl App {
         let previous = self.selected();
         self.sections = sections;
         let entries = self.entries();
+        self.remembered.retain(|entry| entries.contains(entry));
         self.cursor = previous
-            .and_then(|p| entries.iter().position(|e| *e == p))
+            .and_then(|p| {
+                entries
+                    .iter()
+                    .position(|e| *e == p)
+                    .or_else(|| self.preferred_row(&entries, p.provider))
+            })
             .unwrap_or_else(|| self.cursor.min(entries.len().saturating_sub(1)));
+    }
+
+    fn preferred_row(&self, entries: &[Entry], provider: Provider) -> Option<usize> {
+        let section = self.section(provider)?;
+        let remembered = self.remembered.iter().find(|e| e.provider == provider);
+        entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.provider == provider)
+            .min_by_key(|(_, entry)| {
+                if remembered == Some(*entry) {
+                    0
+                } else if section.is_effective(&entry.item) {
+                    1
+                } else {
+                    2
+                }
+            })
+            .map(|(index, _)| index)
     }
 
     pub fn set_native(&mut self, provider: Provider, native: Native) {
@@ -403,23 +381,31 @@ impl App {
         }
     }
 
-    fn jump(&mut self, forward: bool) {
+    fn navigate(&mut self, code: KeyCode) {
         let entries = self.entries();
         let Some(current) = entries.get(self.cursor) else {
             return;
         };
-        let mut providers: Vec<Provider> = entries.iter().map(|e| e.provider).collect();
-        providers.dedup();
-        let Some(position) = providers.iter().position(|p| *p == current.provider) else {
-            return;
-        };
-        let count = providers.len();
-        let next = providers[if forward {
-            (position + 1) % count
+        let switch = matches!(code, KeyCode::Tab | KeyCode::BackTab);
+        let backward = matches!(code, KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab);
+        // Walk once around the list, skipping rows outside the requested scope.
+        let mut candidates = (self.cursor + 1..entries.len())
+            .chain(0..self.cursor)
+            .filter(|&i| (entries[i].provider != current.provider) == switch);
+        let next = if backward {
+            candidates.next_back()
         } else {
-            (position + count - 1) % count
-        }];
-        if let Some(index) = entries.iter().position(|e| e.provider == next) {
+            candidates.next()
+        };
+        let Some(index) = next else { return };
+        if switch {
+            self.remembered
+                .retain(|entry| entry.provider != current.provider);
+            self.remembered.push(current.clone());
+            self.cursor = self
+                .preferred_row(&entries, entries[index].provider)
+                .unwrap_or(index);
+        } else {
             self.cursor = index;
         }
     }
@@ -431,19 +417,21 @@ impl App {
             .unwrap_or(usize::MAX)
     }
 
-    fn step(&mut self, forward: bool) {
-        let count = self.entries().len();
-        if count == 0 {
-            return;
+    pub fn handle_key(&mut self, key: KeyEvent) -> std::io::Result<Effect> {
+        if key.kind != KeyEventKind::Press {
+            return Ok(Effect::Stay);
         }
-        self.cursor = if forward {
-            (self.cursor + 1) % count
-        } else {
-            (self.cursor + count - 1) % count
-        };
+        if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('c') {
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
+        // Do not turn Ctrl+Y or Alt+Y into confirmation of a destructive action.
+        if !KeyModifiers::SHIFT.contains(key.modifiers) {
+            return Ok(Effect::Stay);
+        }
+        Ok(self.key(key.code))
     }
 
-    pub fn key(&mut self, code: KeyCode) -> Effect {
+    fn key(&mut self, code: KeyCode) -> Effect {
         if let Some(entry) = self.confirm.take() {
             return match code {
                 KeyCode::Char('y' | 'Y') => self.removal(entry),
@@ -463,20 +451,12 @@ impl App {
         }
         self.message = None;
         match code {
-            KeyCode::Up | KeyCode::Char('k') => {
-                self.step(false);
-                Effect::Stay
-            }
-            KeyCode::Down | KeyCode::Char('j') => {
-                self.step(true);
-                Effect::Stay
-            }
-            KeyCode::Left | KeyCode::BackTab => {
-                self.jump(false);
-                Effect::Stay
-            }
-            KeyCode::Right | KeyCode::Tab => {
-                self.jump(true);
+            KeyCode::Up
+            | KeyCode::Down
+            | KeyCode::Char('k' | 'j')
+            | KeyCode::Tab
+            | KeyCode::BackTab => {
+                self.navigate(code);
                 Effect::Stay
             }
             KeyCode::Char('?') => {
@@ -484,7 +464,7 @@ impl App {
                 Effect::Stay
             }
             KeyCode::Esc | KeyCode::Char('q') => Effect::Quit,
-            KeyCode::Enter | KeyCode::Char(' ') => self.primary(),
+            KeyCode::Enter => self.primary(),
             KeyCode::Char(c) if self.screen == Screen::Home => self.shortcut(c),
             KeyCode::Delete if self.screen == Screen::Home => self.shortcut('D'),
             _ => Effect::Stay,
@@ -506,14 +486,12 @@ impl App {
                     Effect::Stay
                 }
                 Item::SignIn => Effect::Exit(Outcome::Login(entry.provider)),
-                _ => self.pin(entry),
+                _ => self.run(entry),
             },
-            Screen::Use { global: false, .. } => self.pin(entry),
-            Screen::Use { global: true, .. } => self.global(entry, true),
+            Screen::Use { .. } => self.set_default(entry),
             Screen::Login => Effect::Exit(Outcome::Login(entry.provider)),
             Screen::Logout { .. } => self.logout(entry),
             Screen::Remove { .. } => self.ask_removal(entry),
-            Screen::Run { .. } => self.run(entry),
         }
     }
 
@@ -522,8 +500,7 @@ impl App {
             return Effect::Stay;
         };
         match key {
-            'g' => self.global(entry, false),
-            'r' => self.run(entry),
+            ' ' => self.set_default(entry),
             'a' => Effect::Exit(Outcome::Login(entry.provider)),
             'o' => self.logout(entry),
             'D' => self.ask_removal(entry),
@@ -547,24 +524,14 @@ impl App {
         Effect::Stay
     }
 
-    fn pin(&mut self, entry: Entry) -> Effect {
+    fn set_default(&mut self, entry: Entry) -> Effect {
         match Self::target(&entry) {
-            Some(target) => Effect::Exit(Outcome::Pin {
+            Some(target) => Effect::SetDefault {
                 provider: entry.provider,
                 target,
-            }),
-            None => self.unsupported("switching"),
-        }
-    }
-
-    fn global(&mut self, entry: Entry, exit: bool) -> Effect {
-        match Self::target(&entry) {
-            Some(target) => Effect::Global {
-                provider: entry.provider,
-                target,
-                exit,
+                exit: self.screen != Screen::Home,
             },
-            None => self.unsupported("the global default"),
+            None => self.unsupported("the Halte default"),
         }
     }
 
@@ -640,8 +607,6 @@ mod tests {
             active: ids.iter().map(|id| account(id)).collect(),
             retained: vec![account("old")],
             effective: effective.map(Into::into),
-            global: effective.map(Into::into),
-            pinned: false,
             auto: false,
             quota: Quota::Hidden,
             cached: None,
@@ -663,18 +628,10 @@ mod tests {
     fn screens_show_only_their_items() {
         let cases = [
             ("home", Screen::Home, 9),
-            (
-                "use all",
-                Screen::Use {
-                    global: false,
-                    provider: None,
-                },
-                5,
-            ),
+            ("use all", Screen::Use { provider: None }, 5),
             (
                 "use codex",
                 Screen::Use {
-                    global: true,
                     provider: Some(Provider::Codex),
                 },
                 3,
@@ -682,13 +639,6 @@ mod tests {
             ("login", Screen::Login, 2),
             ("logout", Screen::Logout { provider: None }, 3),
             ("remove", Screen::Remove { provider: None }, 5),
-            (
-                "run claude",
-                Screen::Run {
-                    provider: Some(Provider::Claude),
-                },
-                2,
-            ),
         ];
         for (name, screen, count) in cases {
             assert_eq!(app(screen).entries().len(), count, "{name}");
@@ -697,14 +647,11 @@ mod tests {
 
     #[test]
     fn cursor_starts_on_the_account_in_use_and_wraps() {
-        let mut app = app(Screen::Use {
-            global: false,
-            provider: None,
-        });
+        let mut app = app(Screen::Use { provider: None });
         assert_eq!(app.selected().unwrap().item, Item::Active(account("b")));
         app.key(KeyCode::Up);
         app.key(KeyCode::Up);
-        assert_eq!(app.cursor, 4);
+        assert_eq!(app.cursor, 2);
         app.key(KeyCode::Down);
         assert_eq!(app.cursor, 0);
     }
@@ -712,7 +659,6 @@ mod tests {
     #[test]
     fn a_system_login_matching_a_profile_merges_into_it() {
         let mut codex = section(Provider::Codex, &["a", "b"], None);
-        codex.global = None;
         let cases = [
             ("unknown email keeps the row", Native::Unknown, true),
             (
@@ -733,7 +679,7 @@ mod tests {
         }
         codex.native = Native::Email("a@example.com".into());
         let a = Item::Active(account("a"));
-        assert!(codex.is_effective(&a) && codex.is_global(&a));
+        assert!(codex.is_effective(&a));
         assert_eq!(codex.system_profile(), Some(&account("a")));
     }
 
@@ -750,9 +696,9 @@ mod tests {
     fn keys_follow_the_keymap() {
         let cases = [
             ("j moves down", KeyCode::Char('j'), 1),
-            ("k wraps to the last row", KeyCode::Char('k'), 8),
-            ("tab switches provider", KeyCode::Tab, 5),
-            ("backtab switches provider", KeyCode::BackTab, 5),
+            ("k wraps to the last row", KeyCode::Char('k'), 4),
+            ("tab switches provider", KeyCode::Tab, 6),
+            ("backtab switches provider", KeyCode::BackTab, 6),
             ("h is not bound", KeyCode::Char('h'), 0),
             ("l is not bound", KeyCode::Char('l'), 0),
         ];
@@ -767,15 +713,23 @@ mod tests {
     #[test]
     fn home_actions_use_mnemonic_keys() {
         let cases = [
-            ("space uses here", KeyCode::Char(' ')),
+            ("enter launches once", KeyCode::Enter),
+            ("space sets default", KeyCode::Char(' ')),
+            ("s is unbound", KeyCode::Char('s')),
             ("a adds an account", KeyCode::Char('a')),
             ("lowercase d does nothing", KeyCode::Char('d')),
         ];
         let expected = [
-            Effect::Exit(Outcome::Pin {
+            Effect::Exit(Outcome::Run {
                 provider: Provider::Codex,
                 target: Target::Profile(account("b")),
             }),
+            Effect::SetDefault {
+                provider: Provider::Codex,
+                target: Target::Profile(account("b")),
+                exit: false,
+            },
+            Effect::Stay,
             Effect::Exit(Outcome::Login(Provider::Codex)),
             Effect::Stay,
         ];
@@ -799,15 +753,48 @@ mod tests {
     }
 
     #[test]
-    fn left_and_right_jump_between_providers() {
+    fn tab_remembers_each_provider_and_arrows_stay_unbound() {
         let mut app = app(Screen::Home);
-        assert_eq!(app.selected().unwrap().provider, Provider::Codex);
+        app.key(KeyCode::Up);
+        let codex = app.selected();
         app.key(KeyCode::Right);
-        assert_eq!(app.selected().unwrap().item, Item::Active(account("c")));
-        app.key(KeyCode::Right);
-        assert_eq!(app.selected().unwrap().item, Item::Active(account("a")));
+        assert_eq!(app.selected(), codex);
+        app.key(KeyCode::Tab);
+        assert_eq!(app.selected().unwrap().item, Item::Native);
+        app.key(KeyCode::Up);
+        let claude = app.selected();
+        assert_eq!(claude.as_ref().unwrap().item, Item::Active(account("c")));
         app.key(KeyCode::Left);
-        assert_eq!(app.selected().unwrap().provider, Provider::Claude);
+        assert_eq!(app.selected(), claude);
+        app.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT))
+            .unwrap();
+        assert_eq!(app.selected(), codex);
+        app.key(KeyCode::Tab);
+        assert_eq!(app.selected(), claude);
+    }
+
+    #[test]
+    fn tab_preserves_the_row_when_only_one_provider_is_visible() {
+        let mut app = app(Screen::Use {
+            provider: Some(Provider::Codex),
+        });
+        let before = app.selected();
+        app.key(KeyCode::Tab);
+        assert_eq!(app.selected(), before);
+        app.key(KeyCode::BackTab);
+        assert_eq!(app.selected(), before);
+    }
+
+    #[test]
+    fn remembered_rows_survive_changes_in_the_other_provider() {
+        let mut app = app(Screen::Home);
+        app.key(KeyCode::Tab);
+        app.key(KeyCode::Down);
+        let before = app.selected();
+        app.key(KeyCode::Tab);
+        app.set_native(Provider::Codex, Native::Email("a@example.com".into()));
+        app.key(KeyCode::Tab);
+        assert_eq!(app.selected(), before);
     }
 
     #[test]
@@ -815,43 +802,13 @@ mod tests {
         let b = Target::Profile(account("b"));
         let cases = [
             (
-                "pin",
-                Screen::Use {
-                    global: false,
-                    provider: None,
-                },
-                Effect::Exit(Outcome::Pin {
-                    provider: Provider::Codex,
-                    target: b.clone(),
-                }),
-            ),
-            (
-                "global",
-                Screen::Use {
-                    global: true,
-                    provider: None,
-                },
-                Effect::Global {
+                "default",
+                Screen::Use { provider: None },
+                Effect::SetDefault {
                     provider: Provider::Codex,
                     target: b.clone(),
                     exit: true,
                 },
-            ),
-            (
-                "run",
-                Screen::Run { provider: None },
-                Effect::Exit(Outcome::Run {
-                    provider: Provider::Codex,
-                    target: b,
-                }),
-            ),
-            (
-                "logout",
-                Screen::Logout { provider: None },
-                Effect::Exit(Outcome::Logout {
-                    provider: Provider::Codex,
-                    account: account("b"),
-                }),
             ),
             (
                 "login",
@@ -862,6 +819,18 @@ mod tests {
         for (name, screen, expected) in cases {
             assert_eq!(app(screen).key(KeyCode::Enter), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn modified_keys_cannot_confirm_removal() {
+        let mut app = app(Screen::Home);
+        app.key(KeyCode::Char('D'));
+        for modifier in [KeyModifiers::CONTROL, KeyModifiers::ALT] {
+            let key = KeyEvent::new(KeyCode::Char('y'), modifier);
+            assert_eq!(app.handle_key(key).unwrap(), Effect::Stay);
+            assert!(app.confirm.is_some());
+        }
+        assert!(matches!(app.key(KeyCode::Char('y')), Effect::Remove { .. }));
     }
 
     #[test]
@@ -893,8 +862,8 @@ mod tests {
         assert_eq!(app.key(KeyCode::Char('o')), Effect::Stay);
         assert!(app.message.is_some());
         assert_eq!(
-            app.key(KeyCode::Char('g')),
-            Effect::Global {
+            app.key(KeyCode::Char(' ')),
+            Effect::SetDefault {
                 provider: Provider::Codex,
                 target: Target::Native,
                 exit: false

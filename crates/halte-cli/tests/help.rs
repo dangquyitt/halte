@@ -22,7 +22,10 @@ fn overview_and_command_help_are_consistent() {
     for flag in ["help", "-h", "--help"] {
         assert_eq!(help(&[flag]), overview);
     }
-    for group in ["auth", "config", "shell", "run"] {
+    for provider in ["codex", "claude"] {
+        assert!(help(&["help", provider]).contains("[ARGS]"));
+    }
+    for group in ["auth", "config", "use", "current"] {
         assert!(overview.contains(group));
         assert!(help(&[group, "--help"]).contains("Examples"));
     }
@@ -49,7 +52,12 @@ fn invalid_help_and_missing_arguments_use_stderr() {
         &["use", "--global", "codex"],
         &["use"],
         &["use", "codex"],
-        &["use", "--global"],
+        &["use", "--native"],
+        &["quota", "--record"],
+        &["quota", "codex", "--record"],
+        &["--account"],
+        &["--account", "a@example.com"],
+        &["--account", "a@example.com", "current"],
         &["use", "codex", "--global", "--reset"],
         &["auth", "login"],
         &["use", "claude", "--reset", "--native"],
@@ -66,6 +74,9 @@ fn invalid_help_and_missing_arguments_use_stderr() {
 fn retired_commands_are_rejected() {
     for args in [
         &["init"][..],
+        &["run", "codex"],
+        &["shell", "zsh"],
+        &["shims", "dir"],
         &["paths"],
         &["login", "codex", "--help"],
         &["logout", "--help"],
@@ -86,7 +97,7 @@ fn retired_commands_are_rejected() {
 fn misplaced_commands_only_suggest_the_canonical_spelling() {
     for (args, expected) in [
         (vec!["login", "codex"], "halte auth login"),
-        (vec!["switch", "codex"], "halte use --global"),
+        (vec!["switch", "codex"], "halte use"),
     ] {
         let output = cli(&args);
         assert_eq!(output.status.code(), Some(2));
@@ -99,7 +110,10 @@ fn misplaced_commands_only_suggest_the_canonical_spelling() {
 fn completion_scripts_include_new_commands() {
     for shell in ["zsh", "bash", "fish", "powershell", "elvish"] {
         let script = help(&["completion", shell]);
-        assert!(script.contains("global"), "{shell}");
+        assert!(
+            script.contains("codex") && script.contains("claude"),
+            "{shell}"
+        );
         assert!(script.contains("doctor"), "{shell}");
         assert!(script.contains("remove"), "{shell}");
     }

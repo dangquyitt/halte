@@ -6,7 +6,6 @@
 
 <p align="center">
   <img alt="Rust 2024 edition" src="https://img.shields.io/badge/Rust-2024-d26932">
-  <img alt="Shell integration for zsh" src="https://img.shields.io/badge/shell-zsh-3868a6">
 </p>
 
 <p align="center">
@@ -22,13 +21,9 @@
 
 ## About the project
 
-Halte keeps your work and personal logins separate. Sign in once per account, choose a profile, then run the same `codex` or `claude` command you use today. Each provider has its own selection.
+Halte keeps your work and personal logins separate. Sign in once per account, choose a profile, then run `halte codex` or `halte claude` with your usual arguments. No shell integration is required. Each provider has its own selection.
 
-<p align="center">
-  <img alt="Terminal session: halte current codex prints alex@example.com, halte use codex --global switches to sam@example.com, halte current shows each provider's accounts as a tree with the one in use marked, and halte quota draws usage bars with reset times" src="docs/images/halte-cli.png" width="640">
-</p>
-
-**Switches apply to the next launch** in integrated terminals that follow the default. Use [`halte use`](docs/cli.md#per-terminal-accounts) to pin a different account in one terminal. Running sessions keep their original account. Halte is under active development with macOS and zsh as the primary environment.
+**Switches apply to the next Halte launch.** Running sessions keep their original account. Bare `codex` and `claude` commands use your existing setup. Halte is under active development on macOS.
 
 ## Getting started
 
@@ -36,36 +31,36 @@ Halte keeps your work and personal logins separate. Sign in once per account, ch
 
 - [Rust and Cargo](https://rustup.rs/) 1.89 or newer
 - [Codex CLI](https://github.com/openai/codex) or [Claude Code](https://code.claude.com/docs/en/overview) on your PATH
-- zsh integration or [PATH launchers](docs/cli.md#launch-without-zsh) for switching through the original CLI commands
 
 ### Installation
 
-From the root of a local checkout, install the CLI and enable the shell functions in the current terminal.
+From the root of a local checkout, install the CLI. Ensure Cargo’s bin directory is on your PATH.
 
-```zsh
+```sh
 cargo install --locked --path crates/halte-cli
-export PATH="$HOME/.cargo/bin:$PATH"
-eval "$(halte shell zsh)"
 halte doctor codex
 ```
 
-For Claude Code, run `halte doctor claude` instead. To enable switching in new terminals, add the `eval` line to `~/.zshrc` after configuring PATH. To try the CLI without installing it, see the [local build instructions](docs/cli.md#use-the-installed-clis-from-zsh).
+For Claude Code, run `halte doctor claude`. You can also [build and run locally](docs/cli.md#local-build).
 
 ## Usage
 
 ### Add two accounts and choose one
 
-```zsh
+```sh
 halte auth login codex
 halte auth login codex
 halte auth list codex
-halte use codex --global work@example.com
-codex
+halte use codex work@example.com
+halte codex
+halte codex resume --last
 ```
 
-Choose a different account in the browser on the second login. Halte rejects a second active profile with the same provider and email. `halte use codex <email>` pins this terminal and `halte use codex --global <email>` sets the global default.
+Choose a different account in the browser on the second login. Halte rejects a second active profile with the same provider and email. Use `halte use codex <email>` to save a default across terminals.
 
-Prefer to pick from a list? Run `halte` for the [interactive screen](docs/cli.md#interactive-screen), or leave out the account, as in `halte use codex`, to open it on that choice.
+For one launch, use `halte --account personal@example.com codex`. Everything after `codex` or `claude` goes to the original CLI, including `--help`.
+
+Run `halte` to [choose an account](docs/cli.md#interactive-screen). Use **↑/↓** to move within a provider and **Tab** or **Shift+Tab** to switch providers. Press **Enter** to launch once or **Space** to save the highlighted account as Halte’s default without leaving the menu. In `halte use codex`, **Enter** saves the default and closes the picker.
 
 ### Inspect or restore a selection
 
@@ -73,10 +68,9 @@ Prefer to pick from a list? Run `halte` for the [interactive screen](docs/cli.md
 | --- | --- |
 | Check the identity reported by each managed CLI | `halte auth status` |
 | Read local selections without starting providers | `halte auth status --local --json` |
-| Choose a Claude Code account | `halte use claude --global work@example.com` |
-| Pin this zsh terminal to a Codex profile | `halte use codex work@example.com` |
-| Follow the global selection again | `halte use codex --reset` |
-| Restore the original Codex environment | `halte use codex --global --native` |
+| Choose a Claude Code account | `halte use claude work@example.com` |
+| Launch once with a different account | `halte --account work@example.com codex` |
+| Restore the original Codex environment | `halte use codex --native` |
 | Sign out while keeping session history | `halte auth logout codex` |
 | Inspect storage directories | `halte config` |
 
@@ -84,13 +78,13 @@ See the [CLI reference](docs/cli.md) for completion scripts, exit behavior and [
 
 ## How it works
 
-Halte sets `CODEX_HOME` or `CLAUDE_CONFIG_DIR` for the launched process. On Unix, managed profiles always share [local history and selected settings](docs/cli.md#shared-history) with the native provider home. Quota checks are optional. Shells without the integration, absolute executable paths and IDE launches can bypass the selection. Use the absolute path of the original executable to bypass both zsh functions and PATH launchers.
+Halte sets `CODEX_HOME` or `CLAUDE_CONFIG_DIR` for the launched process. On Unix, managed profiles always share [local history and selected settings](docs/cli.md#shared-history) with the native provider home. Quota checks are optional.
 
 **Treat profile directories as sensitive.** Codex stores credentials in files. Claude Code can use macOS Keychain. Keep profile directories, session logs and raw authentication output out of issues and commits. See [storage design](docs/storage.md) and [platform paths](docs/development.md#platform-directories).
 
 ## Roadmap
 
-- [x] Account management and zsh integration
+- [x] Account management and direct CLI launches
 - [ ] Local usage reports by account and model
 - [ ] Subscription and quota monitoring
 - [ ] Desktop and macOS menu bar interface

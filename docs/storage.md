@@ -16,7 +16,7 @@ Halte rejects a second active profile with the same provider and email. Older pr
 
 ## Account selection
 
-The state file `active/<provider>` contains the selected profile ID or `--native`. A shell pin in `HALTE_CODEX_PROFILE` or `HALTE_CLAUDE_PROFILE` takes precedence on the next launch. It contains an active profile ID or `--native`. Running clients keep their original profile.
+The state file `active/<provider>` contains the selected profile ID or `--native`. A one-off `--account` selection applies only to that launch. It leaves the saved selection untouched. Running clients keep their original profile.
 
 Halte serializes updates with a per-provider lock. It writes the new selection to a temporary file in the same directory, syncs the file and renames it into place.
 
