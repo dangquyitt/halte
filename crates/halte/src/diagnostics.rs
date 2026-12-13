@@ -1,6 +1,7 @@
 //! Render actionable errors and account change notices on stderr.
 
 use halte_core::error::AccountError;
+use halte_core::provider::Provider;
 use std::io::{self, Write};
 
 pub fn report_error(error: &io::Error) {
@@ -33,6 +34,14 @@ fn suggestion(error: &io::Error) -> Option<&'static str> {
             "select another profile or run 'halte auth switch <provider> --native'"
         }
     })
+}
+
+pub fn default_changed(provider: Provider) {
+    let _ = writeln!(
+        io::stderr().lock(),
+        "info: default {provider} profile changed. \
+         Run 'halte auth current {provider}' to check it"
+    );
 }
 
 #[cfg(test)]

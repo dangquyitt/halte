@@ -1,6 +1,7 @@
 //! Translate account commands into library operations and terminal output.
 
 use crate::cli::Auth;
+use crate::diagnostics;
 use crate::output::{self, ListFormat};
 use crate::prompt;
 use halte_core::accounts::Accounts;
@@ -15,6 +16,13 @@ pub(super) fn execute(command: Auth, paths: &AppPaths, out: &mut impl Write) -> 
             paths.ensure_directories()?;
             let profile = accounts(provider).login()?;
             output::profiles(out, &[(provider, profile)], ListFormat::TsvWithIds)
+        }
+        Auth::Logout { provider, selector } => {
+            let replacement = accounts(provider).logout_with_replacement(selector.as_deref())?;
+            if replacement.is_some() {
+                diagnostics::default_changed(provider);
+            }
+            Ok(())
         }
         Auth::Switch {
             provider,
@@ -40,13 +48,18 @@ pub(super) fn execute(command: Auth, paths: &AppPaths, out: &mut impl Write) -> 
         }
         Auth::List {
             provider,
+            signed_out,
             ids,
             json,
         } => {
             let mut rows = Vec::new();
             for &provider in providers(&provider) {
                 let accounts = accounts(provider);
-                let profiles = accounts.list()?;
+                let profiles = if signed_out {
+                    accounts.signed_out()?
+                } else {
+                    accounts.list()?
+                };
                 for profile in profiles {
                     rows.push((provider, profile));
                 }

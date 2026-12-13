@@ -34,6 +34,14 @@ fn isolated_subscription_logins() {
             String::from_utf8_lossy(&out.stderr)
         );
         assert!(!String::from_utf8_lossy(&out.stderr).contains("sensitive provider response"));
+        if args.starts_with(&["auth", "logout"]) && ok {
+            let diagnostics = String::from_utf8_lossy(&out.stderr);
+            assert!(!diagnostics.contains("@example.com"));
+            assert!(out.stdout.is_empty());
+            if matches!(args, ["auth","logout","codex",id] if id.len()==32) {
+                assert!(diagnostics.starts_with("info: default codex profile changed"));
+            }
+        }
         String::from_utf8(out.stdout).unwrap()
     };
     run(&["auth", "login", "codex"], "cancel", false);
@@ -109,5 +117,29 @@ fn isolated_subscription_logins() {
     assert_eq!(run(&["run", "codex"], "", true), "b@example.com");
     run(&["auth", "switch", "codex", id], "", true);
     assert_eq!(run(&["run", "codex"], "", true), "a@example.com");
+    run(&["auth", "logout", "codex", "a@example.com"], "", false);
+    run(&["auth", "logout", "codex", "missing"], "", false);
+    assert!(!root.join("logout-path").exists());
+    run(&["auth", "logout", "codex"], "reject", false);
+    assert_eq!(run(&["run", "codex"], "", true), "a@example.com");
+    run(&["auth", "logout", "codex", id], "", true);
+    let data = std::path::PathBuf::from(fs::read_to_string(root.join("logout-path")).unwrap());
+    assert!(data.ends_with(format!("{id}/data")));
+    assert!(data.join("session").exists());
+    assert!(run(&["auth", "list", "--signed-out", "--ids"], "", true).contains(id));
+    assert_eq!(run(&["run", "codex"], "", true), "a@example.com");
+    run(&["auth", "logout", "codex", "b@example.com"], "", true);
+    assert_eq!(
+        run(&["auth", "list", "codex"], "", true),
+        "codex\ta@example.com\ttrue\n"
+    );
+    run(&["auth", "logout", "codex"], "", true);
+    run(&["auth", "logout", "codex"], "", false);
+    run(&["run", "codex"], "", false);
+    assert_eq!(run(&["run", "claude"], "", true), "a@example.com");
+    run(&["auth", "logout", "claude"], "", true);
+    assert!(run(&["auth", "list"], "", true).is_empty());
+    run(&["auth", "login", "codex"], "new@example.com", true);
+    assert_eq!(run(&["run", "codex"], "", true), "new@example.com");
     fs::remove_dir_all(root).unwrap();
 }
