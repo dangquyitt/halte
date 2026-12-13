@@ -43,7 +43,11 @@ pub enum Command {
     Shell(Shell),
     /// Launch the selected profile without shell integration
     #[command(after_help = "Examples:\n  halte run codex\n  halte run claude")]
-    Run { provider: Provider },
+    Run {
+        provider: Provider,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<OsString>,
+    },
     /// Check PATH, provider executables, shell integration and local storage
     Doctor {
         /// Check only one provider
@@ -54,8 +58,29 @@ pub enum Command {
         #[arg(value_enum)]
         shell: clap_complete::Shell,
     },
+    /// Share local history and settings with the default provider home (Unix)
+    Share { provider: Provider, mode: Mode },
+    /// Create codex and claude launchers in a new or empty directory on PATH
+    Shims { directory: std::path::PathBuf },
+    /// Report usage limits for the selected profile
+    Quota {
+        provider: Provider,
+        #[arg(long)]
+        json: bool,
+        /// Record Claude Code status line input from a managed session
+        #[arg(long)]
+        record: bool,
+    },
+    /// Check quota before launching and select a verified alternative if exhausted
+    Auto { provider: Provider, mode: Mode },
     /// Print the Halte version
     Version,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub enum Mode {
+    On,
+    Off,
 }
 
 #[derive(Subcommand)]

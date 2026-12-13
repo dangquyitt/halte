@@ -25,6 +25,8 @@ pub mod error;
 pub mod paths;
 mod profile;
 pub mod provider;
+pub mod quota;
+mod shared;
 mod storage;
 mod store;
 

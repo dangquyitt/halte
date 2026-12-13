@@ -76,7 +76,23 @@ pub(super) fn execute(
         }
         ok &= check_path(provider.as_str(), out)?;
         let marker = format!("HALTE_ZSH_{}", provider.as_str().to_ascii_uppercase());
-        if env::var(marker).as_deref() == Ok("1") {
+        let shim = env::split_paths(&env::var_os("PATH").unwrap_or_default())
+            .map(|dir| dir.join(provider.as_str()))
+            .find(|path| executable(path))
+            .is_some_and(|path| {
+                path.is_symlink()
+                    && path.canonicalize().ok()
+                        == env::current_exe().and_then(|p| p.canonicalize()).ok()
+            });
+        if shim {
+            match provider.executable() {
+                Ok(original) => writeln!(out, "ok\t{provider} shim\t{}", original.display())?,
+                Err(e) => {
+                    ok = false;
+                    writeln!(out, "error\t{provider} shim\t{e}")?;
+                }
+            }
+        } else if env::var(marker).as_deref() == Ok("1") {
             writeln!(out, "ok\t{provider} zsh\tintegration marker present")?;
         } else {
             writeln!(

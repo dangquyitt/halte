@@ -16,6 +16,15 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if let Some(provider) = env::args_os()
+        .next()
+        .as_deref()
+        .and_then(|a| std::path::Path::new(a).file_name())
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.parse::<Provider>().ok())
+    {
+        return finish(commands::dispatch(provider, &args));
+    }
     // Keep provider flags and non-UTF-8 arguments out of Halte's parser.
     if let [mode, name, rest @ ..] = args.as_slice()
         && mode == "__exec"

@@ -14,7 +14,7 @@ pub(super) fn login(data: &Path) -> io::Result<()> {
 
 pub(super) fn read_account(data: &Path) -> io::Result<Option<Value>> {
     let mut child = Provider::Claude
-        .command(Some(data))
+        .command(Some(data))?
         .current_dir(data)
         .args(["auth", "status", "--json"])
         .stdin(Stdio::null())

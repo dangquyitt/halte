@@ -25,3 +25,12 @@ Halte serializes updates with a per-provider lock. It writes the new selection t
 On Unix, Halte creates private directories with mode `0700` and metadata and selection files with mode `0600`. These permissions restrict access. They do not encrypt the files.
 
 Codex stores credentials in the profile directory. Claude Code can also use macOS Keychain. [Removing a local profile](cli.md#remove-local-data) deletes its directory and history. It does not revoke remote access or clear external Keychain entries.
+
+## Workspace sharing
+
+On Unix, sharing links an allowlist in each profile's data directory to the default home. Existing local entries move beside data under isolated-* names. Turning sharing off restores those entries. New profiles join on their first managed launch. Shared files survive profile removal. This does not merge private transcripts.
+
+- Codex shares sessions, archived sessions, history and session index, skills, plugins, rules and an existing config.toml. Managed launches point CODEX_SQLITE_HOME to ~/.codex. The CLI credential store stays in file mode for managed profiles.
+- Claude shares projects, file history, history.jsonl, skills, plugins, commands, agents and an existing settings.json. Account metadata, credentials and user MCP servers kept in ~/.claude.json remain separate. Project MCP settings remain in the project.
+
+Shared configuration can affect routing, hooks and MCP commands for all linked accounts. An application replacing a symlink with a new file can break sharing. Halte refuses to overwrite an existing backup. Close clients and inspect the reported path before retrying.

@@ -10,7 +10,7 @@ fn doctor_checks_path_and_storage_without_creating_profiles() -> std::io::Result
     fs::create_dir_all(&home)?;
     let bin = env!("CARGO_BIN_EXE_halte");
     symlink(bin, home.join("halte"))?;
-    symlink(bin, home.join("codex"))?;
+    symlink("/bin/sh", home.join("codex"))?;
     let run = |args: &[&str]| {
         Command::new(bin)
             .env_clear()

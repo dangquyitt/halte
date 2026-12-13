@@ -23,8 +23,9 @@ pub enum LoginStatus {
 
 /// Account operations scoped to a single provider.
 pub struct Accounts {
-    provider: Provider,
-    store: Store,
+    pub(crate) provider: Provider,
+    pub(crate) store: Store,
+    pub(crate) options: std::path::PathBuf,
 }
 
 impl Accounts {
@@ -33,6 +34,7 @@ impl Accounts {
         Self {
             provider,
             store: Store::new(paths, provider),
+            options: paths.active().join(provider.as_str()),
         }
     }
 
@@ -169,9 +171,13 @@ impl Accounts {
     ///
     /// No managed profile is selected, its data is unavailable or the CLI cannot start.
     pub fn launch(&self) -> io::Result<()> {
-        let profile = self.current()?.ok_or(AccountError::NoSelection)?;
-        let data = self.store.data_dir(&profile)?;
-        self.provider.launch(Some(&data), &[])
+        self.launch_args(&[])
+    }
+
+    /// Launch a managed account, forwarding arguments without parsing them.
+    pub fn launch_args(&self, args: &[OsString]) -> io::Result<()> {
+        let data = self.launch_data(args)?.ok_or(AccountError::NoSelection)?;
+        self.provider.launch(Some(&data), args)
     }
 
     /// Forward arguments unchanged, including non-UTF-8 values.
@@ -183,10 +189,7 @@ impl Accounts {
     ///
     /// The selection is invalid, profile data is missing or the CLI cannot start.
     pub fn dispatch(&self, args: &[OsString]) -> io::Result<()> {
-        let data = self
-            .current()?
-            .map(|profile| self.store.data_dir(&profile))
-            .transpose()?;
+        let data = self.launch_data(args)?;
         self.provider.launch(data.as_deref(), args)
     }
 
