@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/modeldock-core", "crates/modeldock"]
+resolver = "3"
