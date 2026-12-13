@@ -127,6 +127,14 @@ fn isolated_subscription_logins() {
     assert!(data.ends_with(format!("{id}/data")));
     assert!(data.join("session").exists());
     assert!(run(&["auth", "list", "--signed-out", "--ids"], "", true).contains(id));
+    run(&["auth", "remove", "codex", id, "--yes"], "", false);
+    run(
+        &["auth", "remove", "codex", id, "--signed-out", "--yes"],
+        "",
+        true,
+    );
+    assert!(!data.exists());
+    assert!(!run(&["auth", "list", "codex", "--ids"], "", true).contains(id));
     assert_eq!(run(&["run", "codex"], "", true), "a@example.com");
     run(&["auth", "logout", "codex", "b@example.com"], "", true);
     assert_eq!(
@@ -141,5 +149,26 @@ fn isolated_subscription_logins() {
     assert!(run(&["auth", "list"], "", true).is_empty());
     run(&["auth", "login", "codex"], "new@example.com", true);
     assert_eq!(run(&["run", "codex"], "", true), "new@example.com");
+    let remove = ["auth", "remove", "codex", "new@example.com"];
+    run(&remove, "", false);
+    run(
+        &["auth", "remove", "codex", "../new@example.com", "--yes"],
+        "",
+        false,
+    );
+    assert_eq!(run(&["run", "codex"], "", true), "new@example.com");
+    run(&["login", "codex"], "second@example.com", true);
+    run(
+        &["auth", "remove", "codex", "new@example.com", "--yes"],
+        "",
+        true,
+    );
+    assert_eq!(run(&["current", "codex"], "", true), "second@example.com\n");
+    run(
+        &["auth", "remove", "codex", "second@example.com", "--yes"],
+        "",
+        true,
+    );
+    assert_eq!(run(&["current", "codex"], "", true), "native\n");
     fs::remove_dir_all(root).unwrap();
 }

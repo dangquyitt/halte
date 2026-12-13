@@ -4,7 +4,7 @@ use crate::cli::Auth;
 use crate::diagnostics;
 use crate::output::{self, ListFormat};
 use crate::prompt;
-use halte_core::accounts::Accounts;
+use halte_core::accounts::{Accounts, ProfileState};
 use halte_core::paths::AppPaths;
 use halte_core::provider::Provider;
 use std::io::{self, Write};
@@ -16,6 +16,30 @@ pub(super) fn execute(command: Auth, paths: &AppPaths, out: &mut impl Write) -> 
             paths.ensure_directories()?;
             let profile = accounts(provider).login()?;
             output::profiles(out, &[(provider, profile)], ListFormat::TsvWithIds)
+        }
+        Auth::Remove {
+            provider,
+            selector,
+            signed_out,
+            yes,
+        } => {
+            paths.ensure_directories()?;
+            let state = if signed_out {
+                ProfileState::SignedOut
+            } else {
+                ProfileState::Active
+            };
+            let replacement = accounts(provider).remove(&selector, state, |profile| {
+                if yes {
+                    Ok(())
+                } else {
+                    prompt::confirm_removal(provider, profile)
+                }
+            })?;
+            if replacement.is_some() {
+                diagnostics::default_changed(provider);
+            }
+            Ok(())
         }
         Auth::Logout { provider, selector } => {
             let replacement = accounts(provider).logout_with_replacement(selector.as_deref())?;
