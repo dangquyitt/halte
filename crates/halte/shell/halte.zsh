@@ -17,3 +17,20 @@ if [[ ${functions[claude]-} == *'halte __exec claude'* ]]; then
 else
     unset HALTE_ZSH_CLAUDE
 fi
+
+# Only the parent shell can change its own selection.
+if (( ! $+aliases[halte] && ! $+functions[halte] )); then
+    function halte {
+        if [[ ${1-} != use ]]; then
+            command halte "$@"
+            return $?
+        fi
+        local selection
+        selection=$(command halte "$@") || return $?
+        case "$selection" in
+            '') return 0 ;;
+            'export HALTE_'*|'unset HALTE_'*) eval "$selection" ;;
+            *) print -r -- "$selection" ;;
+        esac
+    }
+fi

@@ -8,10 +8,10 @@ The [workspace](../Cargo.toml) contains two packages. The [halte binary](../crat
 
 ### Trace a command
 
-Follow `halte auth switch codex me@example.com` through these modules.
+Follow `halte use codex --global me@example.com` through these modules.
 
-1. [cli.rs](../crates/halte/src/cli.rs) parses the arguments into `Auth::Switch`.
-2. [commands/auth.rs](../crates/halte/src/commands/auth.rs) handles the CLI options and calls `Accounts::select`.
+1. [cli.rs](../crates/halte/src/cli.rs) parses the arguments into `Command::Use`.
+2. [commands.rs](../crates/halte/src/commands.rs) handles the CLI options and calls `Accounts::select`.
 3. [accounts.rs](../crates/halte-core/src/accounts.rs) holds the provider lock, resolves the email or ID and checks the profile directory.
 4. [store.rs](../crates/halte-core/src/store.rs) maps the selection to a file. [storage.rs](../crates/halte-core/src/storage.rs) writes a private temporary file, syncs it and renames it into place.
 
@@ -59,10 +59,10 @@ Cargo compiles the program and passes everything after `--` to it. Each line con
 ### Platform directories
 
 ```sh
-cargo run --quiet -- config paths
+cargo run --quiet -- config
 ```
 
-`halte config paths` prints the resolved storage directories as tab-separated rows. Both `config paths` and `auth list` are read-only. Login and switch automatically create missing directories with Unix permissions of `0700`.
+`halte config` prints the resolved storage directories as tab-separated rows. Both `config` and `auth list` are read-only. Login and global selection automatically create missing directories with Unix permissions of `0700`.
 
 [AppPaths](../crates/halte-core/src/paths.rs) calls `ProjectDirs::from("com", "halte", "Halte")` from the [directories crate](https://docs.rs/directories/6.0.0/directories/struct.ProjectDirs.html).
 
@@ -81,7 +81,7 @@ Each profile lives under `accounts/<provider>/<id>/` in the data directory. The 
 
 ### Unix pipelines
 
-`list` writes rows to stdout. Other tools can format, filter, or count them. When no profiles exist, stdout is empty. Errors go to stderr. Exit codes are 0 for success, 1 for a runtime error, and 2 for invalid arguments.
+`auth list` writes rows to stdout. Other tools can format, filter, or count them. When no profiles exist, stdout is empty. Errors go to stderr. Exit codes are 0 for success, 1 for a runtime error, and 2 for invalid arguments.
 
 ```sh
 cargo build --quiet
@@ -156,7 +156,7 @@ Follow [Accounts::login](../crates/halte-core/src/accounts.rs) into [provider pr
 - `Command::env` sets a variable for the child process. Codex uses `CODEX_HOME` and Claude uses `CLAUDE_CONFIG_DIR`.
 - `status()` lets the login command interact with the terminal. `spawn()` lets Halte read Claude's JSON status through a pipe while enforcing a timeout.
 - Codex uses a bidirectional pipe to its [app server](https://learn.chatgpt.com/docs/app-server). Halte initializes the connection and sends `account/read`. The response ID distinguishes replies from unrelated notifications.
-- The account directory becomes visible in `list` once the metadata file is published. A per-provider file lock serializes changes to the default selection. The lock is released automatically when its file handle leaves scope.
+- The account directory becomes visible in `auth list` once the metadata file is published. A per-provider file lock serializes changes to the default selection. The lock is released automatically when its file handle leaves scope.
 
 Run `cargo test --test login` to exercise the workflow with [simulated providers](../crates/halte/tests/login.rs). The test runs without network access or personal credentials.
 

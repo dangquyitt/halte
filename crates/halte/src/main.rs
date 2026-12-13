@@ -16,6 +16,15 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if let Some(provider) = env::args_os()
+        .next()
+        .as_deref()
+        .and_then(|a| std::path::Path::new(a).file_name())
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.parse::<Provider>().ok())
+    {
+        return finish(commands::dispatch(provider, &args));
+    }
     // Keep provider flags and non-UTF-8 arguments out of Halte's parser.
     if let [mode, name, rest @ ..] = args.as_slice()
         && mode == "__exec"
@@ -25,23 +34,59 @@ fn main() -> ExitCode {
         };
         return finish(commands::dispatch(provider, rest));
     }
-    let argv = std::iter::once("halte".into()).chain(cli::normalize(args));
-    let cli = Cli::parse_from(argv);
-    if let cli::Command::Auth(cli::Auth::Switch {
-        selector: None,
-        native: false,
-        ..
-    }) = &cli.command
-        && !io::stdin().is_terminal()
-    {
-        Cli::command()
-            .error(
-                clap::error::ErrorKind::MissingRequiredArgument,
-                "provide an email, a profile ID or --native outside a terminal",
-            )
-            .exit();
+    let cli = Cli::try_parse().unwrap_or_else(|error| {
+        // Suggest the declared command without ever running it on the user's behalf.
+        if error.kind() == clap::error::ErrorKind::InvalidSubcommand {
+            let tree = Cli::command();
+            let first = args.first().and_then(|s| s.to_str());
+            if first == Some("switch") {
+                eprintln!("hint: try 'halte use --global'");
+            } else if let Some(name) = first
+                && tree
+                    .find_subcommand("auth")
+                    .and_then(|auth| auth.find_subcommand(name))
+                    .is_some()
+            {
+                eprintln!("hint: try 'halte auth {name}'");
+            } else if first == Some("auth")
+                && let Some(name) = args.get(1).and_then(|s| s.to_str())
+                && tree.find_subcommand(name).is_some()
+            {
+                eprintln!("hint: try 'halte {name}'");
+            }
+        }
+        error.exit()
+    });
+    let Some(command) = cli.command else {
+        return finish(Cli::command().print_help());
+    };
+    if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+        use cli::Command;
+        let usage = match &command {
+            Command::Use { provider: None, .. }
+            | Command::Auth(cli::Auth::Login { provider: None }) => {
+                Some("specify a provider (codex or claude) outside a terminal")
+            }
+            Command::Use {
+                selector: None,
+                native: false,
+                reset: false,
+                global,
+                ..
+            } => Some(if *global {
+                "provide an email, a profile ID or --native outside a terminal"
+            } else {
+                "provide an email, a profile ID, --native or --reset outside a terminal"
+            }),
+            _ => None,
+        };
+        if let Some(message) = usage {
+            Cli::command()
+                .error(clap::error::ErrorKind::MissingRequiredArgument, message)
+                .exit();
+        }
     }
-    finish(commands::execute(cli.command, &mut io::stdout().lock()))
+    finish(commands::execute(command, &mut io::stdout().lock()))
 }
 
 fn finish(result: io::Result<()>) -> ExitCode {

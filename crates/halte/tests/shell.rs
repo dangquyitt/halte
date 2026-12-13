@@ -50,20 +50,41 @@ for account in codex/one@example.com codex/two@example.com claude/one@example.co
     mkdir -p "$data/accounts/$account/data"
     echo "$account" > "$data/accounts/$account/data/account"
 done
-halte switch codex one@example.com
-halte switch claude one@example.com
+halte use codex --global one@example.com
+halte use claude --global one@example.com
 [[ "$(codex --help 'hello world' '*')" == 'codex/one@example.com|--help|hello world|*' ]]
-/bin/zsh -fc 'halte auth switch codex two@example.com'
-[[ "$(halte auth current codex)" == two@example.com ]]
+/bin/zsh -fc 'halte use codex --global two@example.com'
+[[ "$(halte current codex)" == two@example.com ]]
 [[ "$(codex)" == codex/two@example.com ]]
 [[ "$(claude --version)" == 'claude/one@example.com|--version' ]]
+halte use codex one@example.com
+[[ "$(halte current codex)" == one@example.com ]]
+[[ "$(codex)" == codex/one@example.com ]]
+[[ "$(env -u HALTE_CODEX_PROFILE halte current codex)" == two@example.com ]]
+if halte use codex missing@example.com; then exit 16; fi
+[[ "$(codex)" == codex/one@example.com ]]
+halte use claude --native
+[[ "$(claude)" == native && "$(codex)" == codex/one@example.com ]]
+halte use claude --reset
+[[ "$(claude)" == claude/one@example.com ]]
+halte use codex --global --native
+[[ "$(codex)" == codex/one@example.com ]]
+halte use codex --reset
+[[ "$(codex)" == native ]]
+halte use codex one@example.com
+halte use codex two@example.com --global
+[[ "$(halte current codex)" == one@example.com ]]
+[[ "$(env -u HALTE_CODEX_PROFILE halte current codex)" == two@example.com ]]
+halte use codex --reset
+[[ "$(halte current codex)" == two@example.com ]]
+if HALTE_CODEX_PROFILE=stale codex; then exit 17; fi
 if codex fail; then exit 11; else [[ $? == 37 ]]; fi
 state=$(halte config | awk -F '\t' '$1=="state" {print $2}')
 echo '../invalid@example.com' > "$state/active/codex"
 if codex; then exit 14; fi
-if halte switch codex missing@example.com; then exit 15; fi
+if halte use codex --global missing@example.com; then exit 15; fi
 [[ "$OPENAI_API_KEY" == ignore && -z "${CODEX_HOME:-}" ]]
-halte switch codex --native
+halte use codex --global --native
 [[ "$(codex)" == native ]]
 [[ "$(claude)" == claude/one@example.com ]]
 "#,

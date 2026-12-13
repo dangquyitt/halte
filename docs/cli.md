@@ -6,22 +6,98 @@
 
 | Command | Purpose |
 |---|---|
-| `halte auth login <provider>` | Sign in with Codex or Claude Code |
+| `halte auth login [provider]` | Sign in with Codex or Claude Code |
 | `halte auth list [provider] [--signed-out] [--ids] [--json]` | List stored profiles |
-| `halte auth current <provider>` | Print one email or `native` |
+| `halte current <provider>` | Print one email or `native` |
 | `halte auth status [provider] [--local] [--json]` | Compare managed selections with provider CLI identities |
-| `halte auth switch <provider> [email-or-id]` | Select a managed account by name, ID or number in a terminal |
-| `halte auth switch <provider> --native` | Use the original CLI environment |
+| `halte use --global [provider] [email-or-id]` | Save the default for all unpinned terminals |
+| `halte use [provider] [email-or-id]` | Pin a profile in the current integrated zsh terminal |
+| `halte use <provider> --native` | Use the original environment here |
+| `halte use <provider> --reset` | Follow the global default again |
+| `halte use <provider> --global --native` | Use the original CLI environment |
 | `halte auth logout <provider> [email-or-id]` | Sign out a managed account |
 | `halte auth remove <provider> <email-or-id> [--signed-out] [--yes]` | Delete one local profile and its history |
 | `halte doctor [provider]` | Check PATH, shell integration and storage |
 | `halte completion <shell>` | Generate a shell completion script |
-| `halte config paths [--json]` | Print resolved storage directories |
+| `halte config [--json]` | Print resolved storage directories |
 | `halte shell zsh` | Print the shell integration |
-| `halte run <provider>` | Launch a managed profile directly |
-| `halte version` | Print the application version |
+| `halte run <provider> [args...]` | Launch a managed profile directly and forward arguments |
+| `halte shims <directory>` | Create Unix launchers for both providers |
+| `halte share <provider> on/off` | Use the default local history and selected settings |
+| `halte quota <provider> [--json]` | Show the selected account's usage windows |
+| `halte auto <provider> on/off` | Check limits before launching a conversation |
+| `halte --version` | Print the application version |
 
-Use `halte auth --help` to browse account commands. For compatibility, the original top-level `login`, `logout`, `list`, `current`, and `switch` commands still work. Bare `halte config` still prints paths.
+Run `halte` for a quick overview and `halte auth --help` for account management. In a terminal, `halte auth login`, `halte use` and `halte use --global` can prompt for a provider. Use ↑/↓ and Enter to select or Esc to cancel.
+
+For scripts, specify the provider and selection explicitly. Menus and errors go to stderr. A successful command exits with 0, a runtime error with 1 and invalid arguments with 2. For machine-readable results, try `halte auth list --json` or `halte config --json`.
+
+## Launch without zsh
+
+Use `halte run codex resume --last` or `halte run claude --continue` with a managed account. To use the usual commands in any Unix shell, install launchers once and prepend the directory to PATH. For example, in a POSIX shell run
+
+```sh
+halte shims "$HOME/.local/share/halte/bin"
+export PATH="$HOME/.local/share/halte/bin:$PATH"
+halte doctor
+```
+
+Keep the original programs later on PATH. The launchers are symlinks to the current Halte binary. Remove those two symlinks to uninstall. Absolute paths and IDEs that use a different PATH can bypass Halte.
+
+## Per-terminal accounts
+
+Reload the integration after upgrading with `eval "$(halte shell zsh)"`. In two separate zsh terminals, run the following commands in the same project.
+
+```sh
+# Terminal A
+halte use codex work@example.com
+codex
+
+# Terminal B
+halte use codex personal@example.com
+codex resume --last
+```
+
+Use `halte use claude` to choose from the menu. Launch with `claude` or `claude --continue`. With PATH launchers alone, use `eval "$(halte use claude work@example.com)"` and `eval "$(halte use claude --reset)"` in bash or zsh. For terminal changes the standalone binary prints shell code. With `--global` it saves the default directly.
+
+For example, run `halte use codex work@example.com` here, then `halte use codex --global personal@example.com`. This shell still uses the work account. New independent terminals use the personal account. Run `halte use codex --reset` to follow the default here too.
+
+A pin follows the shell and its child processes. Each provider has its own pin. It overrides global switches and disables automatic quota switching for that provider. Use `halte current codex` to see the effective selection. Status, quota and logout without a selector also use it. The default marker in `halte auth list` and the menu always shows the global selection. If a pinned profile is removed or signed out, choose another profile or run `halte use codex --reset`. A stale pin blocks launch to avoid using an unexpected account.
+
+## Shared history
+
+Close running clients before toggling sharing. Enable it **before** starting the conversation you want to continue. In the same project, with two signed-in profiles, try
+
+```sh
+halte share codex on
+halte use codex --global personal@example.com
+halte run codex
+halte use codex --global work@example.com
+halte run codex resume --last
+```
+
+For Claude use `halte share claude on` and `halte run claude --continue`. Switching affects future launches. A provider can still restrict access to an existing conversation or its remote resources.
+
+**Sharing is on by default on Unix**, including after upgrading if there is no saved sharing preference. Close clients before upgrading. To keep profiles isolated, switch sharing off before the first managed launch. All managed profiles for that provider can see the shared local files, including transcripts from the default home. Existing private histories stay separate. Use `halte share codex off` or `halte share claude off` to restore them. Deleting a profile deletes its private backups. See [storage details](storage.md#workspace-sharing).
+
+## Usage and automatic selection
+
+```sh
+halte quota codex --json
+halte auto codex on
+halte run codex resume --last
+halte auto codex off
+```
+
+Codex queries the app server for current rate limits. Claude Code supplies usage through its [status line](https://code.claude.com/docs/en/statusline). In a managed session, feed the status line JSON to `halte quota claude --record`. For example, if you have no custom status line, merge this field into Claude settings with Halte on PATH.
+
+```json
+{"statusLine":{"type":"command","command":"halte quota claude --record && halte quota claude"}}
+```
+
+If you already have a status line script, pass a copy of its stdin to the recorder and keep your existing display. Each Claude account needs its own recent reading. Only usage windows and observation time are stored. Reports older than 15 minutes or past reset are ignored. Use `halte quota claude` to inspect the selection and `halte auto claude on` to opt in.
+
+Auto mode checks a bare launch, Codex resume/exec/fork, and Claude continue/resume/print when the operation is the first argument. At 100% usage it checks other active profiles in email order and persists the first matching identity with available quota in every reported window. Missing evidence leaves the current selection in place. This can change which account processes the conversation. No running process is interrupted or retried. Reset times are Unix seconds.
 
 ## Use the installed CLIs from zsh
 
@@ -32,7 +108,7 @@ cargo build --release --locked
 export PATH="$PWD/target/release:$PATH"
 eval "$(halte shell zsh)"
 halte auth list
-halte auth current codex
+halte current codex
 ```
 
 For persistent use, install the binary with `cargo install --locked --path crates/halte`. Ensure Cargo's bin directory is on PATH, then put `eval "$(halte shell zsh)"` at the end of ~/.zshrc. Open a new terminal or run the line in each existing shell. Remove that line and restart zsh to uninstall the integration.
@@ -70,27 +146,27 @@ TSV columns are provider, stored email (or `-`) and status. JSON adds a `status`
 halte auth login codex
 halte auth login claude
 halte auth list --ids
-halte auth switch codex me@example.com
+halte use codex --global me@example.com
 codex
 claude
 ```
 
-Choose an email from `list` or run `halte auth switch codex` to select a numbered profile in a terminal. Press Enter to cancel. Scripts must supply an email, ID or `--native`.
+Choose an email from `halte auth list` or run `halte use codex --global` to select a profile with ↑/↓ and Enter. Esc cancels. Omit the provider from `halte use` or `halte use --global` to choose it first. Scripts must supply an email, ID or `--native`.
 
-The browser flow returns the email after authentication. Halte checks it against active profiles for the same provider, ignoring ASCII case. A duplicate leaves the existing selection and profile intact and discards the new local directory. This check does not revoke browser authorization or erase external Keychain entries. The first login for each provider becomes its default unless you explicitly selected native mode. For duplicate emails saved by older versions, use the ID from column four. Use `halte help auth switch` for details.
+The browser flow returns the email after authentication. Halte checks it against active profiles for the same provider, ignoring ASCII case. A duplicate leaves the existing selection and profile intact and discards the new local directory. This check does not revoke browser authorization or erase external Keychain entries. The first login for each provider becomes its default unless you explicitly selected native mode. For duplicate emails saved by older versions, use the ID from column four. Use `halte help use` for details.
 
-The zsh functions start the installed programs with the latest selection shared across integrated terminals. They forward the argument list and leave the current directory and terminal attached. On Unix, Rust replaces the launcher process with the provider via `exec`. A switch affects the next launch. Already running clients keep their original environment.
+The zsh functions start the installed programs with the terminal pin or the latest global selection. They forward the argument list and leave the current directory and terminal attached. On Unix, Rust replaces the launcher process with the provider via `exec`. A switch affects the next launch. Already running clients keep their original environment.
 
 ### Return to your original login
 
 ```zsh
-halte auth switch codex --native
-halte auth switch claude --native
+halte use codex --global --native
+halte use claude --global --native
 ```
 
-Native mode uses the original environment. For a single invocation, use `command codex` or `command claude`. Existing aliases and functions take precedence. Check with `whence -v codex claude`. Absolute executable paths, IDE integrations and shells without the functions bypass Halte. The compatibility command `halte run codex` requires a managed profile.
+Native mode uses the original environment. For a single invocation, use `command codex` or `command claude`. Existing aliases and functions take precedence. Check with `whence -v codex claude`. Absolute executable paths, IDE integrations and shells without the functions bypass Halte. The command `halte run codex` requires a managed profile.
 
-**Storage boundary.** Halte switches the provider's supported configuration directory through `CODEX_HOME` or `CLAUDE_CONFIG_DIR`. This preserves the original files but gives each login its own settings and history. Switching back to native restores the original view. Halte does not merge histories, copy tokens between clients or change the CLI binaries. Use Halte login and logout for managed profiles so that provider-side account changes do not leave stale metadata. `current` reports the local selection, not a live verification.
+**Storage boundary.** Halte switches the provider's supported configuration directory through `CODEX_HOME` or `CLAUDE_CONFIG_DIR`. Each login keeps separate authentication. Shared files point to the original provider home, so edits can also affect native sessions. Native mode inherits the shell environment. Halte does not merge histories, copy tokens between clients or change the CLI binaries. Use Halte login and logout for managed profiles so that provider-side account changes do not leave stale metadata. `current` reports the local selection, not a live verification.
 
 ### CLI help
 
