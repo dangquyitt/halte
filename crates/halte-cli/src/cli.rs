@@ -10,11 +10,12 @@ use std::ffi::OsString;
     version,
     about = "Manage Codex and Claude Code accounts",
     after_help = concat!(
+        "Run without a command, or leave out a required argument, to choose in the interactive screen.\n\n",
         "Examples:\n",
-        "  halte auth login codex\n",
-        "  halte use                 # choose for this terminal\n",
-        "  halte use --global        # choose the global default\n",
-        "  halte current codex       # check this terminal",
+        "  halte                                  # open the interactive screen\n",
+        "  halte use codex work@example.com       # pin this terminal\n",
+        "  halte use codex --global work@example.com\n",
+        "  halte current                          # every provider",
     )
 )]
 pub struct Cli {
@@ -37,7 +38,7 @@ pub enum Command {
     Auth(Auth),
     /// Choose an account for this terminal or set the global default
     #[command(after_help = concat!(
-        "Omit the provider or account to choose with ↑/↓ and Enter. Esc cancels.\n",
+        "Leave out the provider or account in a terminal to choose in the interactive screen.\n",
         "A terminal pin overrides the global default. Running sessions keep their account.\n",
         "For ambiguous emails, use the ID from 'halte auth list --ids'.\n\n",
         "Examples:\n",
@@ -61,9 +62,12 @@ pub enum Command {
         #[arg(long, conflicts_with_all = ["selector", "native", "global"])]
         reset: bool,
     },
-    /// Print the effective email in this terminal or 'native' for one provider
-    #[command(after_help = "Examples:\n  halte current codex")]
-    Current { provider: Provider },
+    /// Show accounts per provider with '*' on the one in use, or one provider's email
+    #[command(after_help = "Examples:\n  halte current\n  halte current codex")]
+    Current {
+        /// Print only this provider's selection
+        provider: Option<Provider>,
+    },
     /// Print storage directories without creating them
     #[command(after_help = "Examples:\n  halte config\n  halte config --json")]
     Config {
@@ -77,7 +81,7 @@ pub enum Command {
     /// Launch the selected profile without shell integration
     #[command(after_help = "Examples:\n  halte run codex\n  halte run claude")]
     Run {
-        provider: Provider,
+        provider: Option<Provider>,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<OsString>,
     },
@@ -93,9 +97,10 @@ pub enum Command {
     },
     /// Create codex and claude launchers in a new or empty directory on PATH
     Shims { directory: std::path::PathBuf },
-    /// Report usage limits for the selected profile
+    /// Report usage limits for the selected profile of each provider
+    #[command(after_help = "Examples:\n  halte quota\n  halte quota codex --json")]
     Quota {
-        provider: Provider,
+        provider: Option<Provider>,
         #[arg(long)]
         json: bool,
         /// Record Claude Code status line input from a managed session
@@ -103,7 +108,12 @@ pub enum Command {
         record: bool,
     },
     /// Check quota before launching and select a verified alternative if exhausted
-    Auto { provider: Provider, mode: Mode },
+    #[command(after_help = "Examples:\n  halte auto\n  halte auto codex on")]
+    Auto {
+        provider: Option<Provider>,
+        #[arg(requires = "provider")]
+        mode: Option<Mode>,
+    },
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -134,16 +144,16 @@ pub enum Auth {
         )
     )]
     Logout {
-        provider: Provider,
+        provider: Option<Provider>,
         #[arg(value_name = "EMAIL_OR_ID")]
         selector: Option<String>,
     },
     /// Permanently delete one local profile, including settings and session history
     #[command(after_help = "Examples:\n  halte auth remove codex me@example.com")]
     Remove {
-        provider: Provider,
+        provider: Option<Provider>,
         #[arg(value_name = "EMAIL_OR_ID")]
-        selector: String,
+        selector: Option<String>,
         /// Search only profiles retained after logout
         #[arg(long)]
         signed_out: bool,

@@ -2,6 +2,20 @@
 set -eu
 test -z "${OPENAI_API_KEY:-}${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}"
 dir=${CODEX_HOME:-${CLAUDE_CONFIG_DIR:-}}
+if [ -z "$dir" ] && [ -f "$HOME/native-email" ]; then
+  native=$(cat "$HOME/native-email")
+  case "$*" in
+    app-server)
+      read -r init
+      echo '{"id":1,"result":{}}'
+      read -r initialized
+      read -r account
+      printf '{"id":2,"result":{"account":{"type":"chatgpt","email":"%s"}}}\n' "$native" ;;
+    "auth status --json") printf '{"loggedIn":true,"authMethod":"claude.ai","email":"%s"}\n' "$native" ;;
+    *) exit 8;;
+  esac
+  exit 0
+fi
 case "$dir" in "$HOME"/*/data) ;; *) exit 9;; esac
 if [ "${1:-}" = "-c" ]; then shift 2; fi
 case "$*" in

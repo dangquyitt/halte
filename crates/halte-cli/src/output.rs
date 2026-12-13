@@ -69,7 +69,7 @@ pub fn status(
     Ok(())
 }
 
-type StatusCheck = (Provider, io::Result<Option<(Profile, LoginStatus)>>);
+pub type StatusCheck = (Provider, io::Result<Option<(Profile, LoginStatus)>>);
 
 pub fn live_status(out: &mut impl Write, checks: Vec<StatusCheck>, json: bool) -> io::Result<()> {
     let mut records = Vec::new();
