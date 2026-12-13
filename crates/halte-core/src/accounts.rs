@@ -199,10 +199,8 @@ impl Accounts {
             }
         };
         #[cfg(unix)]
-        if self.provider == Provider::Codex
-            && let Ok(home) = self.shared_home()
-        {
-            crate::sessions::share_all(&home);
+        if self.provider == Provider::Codex {
+            self.share_codex_sessions();
         }
         self.provider.launch(data.as_deref(), args)
     }
