@@ -17,7 +17,7 @@ Codex also uses `~/.codex` for `CODEX_SQLITE_HOME`. Claude account metadata and 
 
 Codex marks each new session with `"account_scoped":true` in the first line of its rollout file, and `/resume` then lists it only for the user who created it. Before every Codex launch, Halte rewrites that flag to `false` in `~/.codex/sessions/` and `~/.codex/archived_sessions/`, so every account resumes every session from the same history. This is not a documented Codex setting. A Codex update can change the behavior.
 
-Halte replaces each changed file through a temporary copy with the same permissions. A Codex process that still has the session open keeps writing to the replaced file, so its later entries are lost. Sessions created outside Halte, for example by the IDE extension, are shared at the next Halte launch of Codex.
+Halte replaces each changed file through a temporary copy with the same permissions. A Codex process that still has the session open keeps writing to the replaced file, so its later entries are lost: close a session before you resume it from another account. Halte remembers when it last scanned in `active/codex.sessions` and reads only sessions that changed since. Sessions created outside Halte, for example by the IDE extension, are shared at a later Halte launch of Codex.
 
 When a private entry already exists, Halte moves it beside `data/` as `isolated-<name>` before creating the link. It leaves those transcripts out of the shared history. If an application replaces a link, Halte refuses to overwrite an existing backup. Close clients and inspect both paths before retrying.
 

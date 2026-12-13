@@ -47,9 +47,14 @@ test "$(halte --account a@example.com claude --continue)" = "prior chat:a@exampl
 mkdir -p "$HOME/.codex/sessions/2026/12/13"
 session="$HOME/.codex/sessions/2026/12/13/rollout-a.jsonl"
 printf '%s\n' '{"type":"session_meta","payload":{"id":"a","account_scoped":true,"creator_user_id":"user-a"}}' '{"type":"event"}' > "$session"
+touch -t 202601010000 "$session"
+rm -f "$(halte config | awk -F '\t' '$1=="state" {print $2}')/active/codex.sessions"
+fresh_session="$HOME/.codex/sessions/2026/12/13/rollout-b.jsonl"
+cp "$session" "$fresh_session"
 test "$(halte codex)" = b@example.com
 test "$(head -1 "$session")" = '{"type":"session_meta","payload":{"id":"a","account_scoped":false,"creator_user_id":"user-a"}}'
 test "$(sed -n 2p "$session")" = '{"type":"event"}'
+grep -q '"account_scoped":false' "$fresh_session"
 test "$(halte claude)" = b@example.com
 halte claude report 25
 halte --account=a@example.com claude report 40 | grep -q '40% used'
