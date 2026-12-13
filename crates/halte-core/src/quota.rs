@@ -1,5 +1,11 @@
 //! Codex app-server rate limits and per-profile Claude status line reports.
-use crate::{Profile, accounts::Accounts, auth::codex, provider::Provider, storage};
+use crate::{
+    Profile,
+    accounts::Accounts,
+    auth::{claude_usage, codex},
+    provider::Provider,
+    storage,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -79,6 +85,49 @@ fn windows(value: &Value, claude: bool) -> io::Result<Vec<Window>> {
     Ok(result)
 }
 
+const LIVE_TTL_SECONDS: u64 = 10 * 60;
+const STALE_SECONDS: u64 = 15 * 60;
+
+fn rate_limited(seconds: u64) -> io::Error {
+    io::Error::other(format!(
+        "Anthropic is limiting usage checks; next try in {}m",
+        seconds.div_ceil(60)
+    ))
+}
+
+fn fresh_snapshot(path: &Path, max_age: u64) -> Option<Vec<Window>> {
+    let report: Snapshot = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    let now = now();
+    let usable = now
+        .checked_sub(report.observed)
+        .is_some_and(|age| age <= max_age)
+        && !report.windows.is_empty()
+        && report
+            .windows
+            .iter()
+            .all(|w| (0.0..=100.0).contains(&w.used) && w.reset.is_none_or(|t| t > now));
+    usable.then_some(report.windows)
+}
+
+fn api_windows(value: &Value) -> io::Result<Vec<Window>> {
+    let windows: Vec<Window> = ["five_hour", "seven_day"]
+        .into_iter()
+        .filter_map(|name| {
+            let window = &value[name];
+            let used = window["utilization"].as_f64()?;
+            (0.0..=100.0).contains(&used).then(|| Window {
+                name: name.into(),
+                used,
+                reset: claude_usage::timestamp(&window["resets_at"]),
+            })
+        })
+        .collect();
+    if windows.is_empty() {
+        return Err(io::Error::other("Anthropic reported no usage windows"));
+    }
+    Ok(windows)
+}
+
 impl Accounts {
     /// Enable or disable quota checks at managed launch.
     pub fn auto(&self, on: bool) -> io::Result<()> {
@@ -127,18 +176,61 @@ impl Accounts {
     }
 
     /// Read the selected managed account's usage. Never infer zero from missing data.
+    ///
+    /// Codex asks its app server. Claude reuses a reading younger than ten minutes
+    /// and otherwise asks Anthropic's OAuth usage endpoint, honoring rate limits.
     pub fn quota(&self) -> io::Result<Vec<Window>> {
         match (self.current()?, self.provider) {
-            (Some(profile), _) => self.usage(&profile),
+            (Some(profile), Provider::Codex) => self.usage(&profile),
             (None, Provider::Codex) => {
                 let account = codex::query(None, true)?
                     .ok_or_else(|| io::Error::other("the system Codex login is signed out"))?;
-                windows(&account["limits"], false)
+                let windows = windows(&account["limits"], false)?;
+                self.save_snapshot(&self.options.with_extension("quota"), &windows)?;
+                Ok(windows)
             }
-            (None, Provider::Claude) => Err(io::Error::other(
-                "Claude usage is recorded only for Halte profiles",
-            )),
+            (profile, Provider::Claude) => {
+                let data = profile.map(|p| self.store.data_dir(&p)).transpose()?;
+                let path = match &data {
+                    Some(data) => self.snapshot_path(data),
+                    None => self.options.with_extension("quota"),
+                };
+                self.claude_live(&path, data.as_deref())
+            }
         }
+    }
+
+    fn claude_live(&self, path: &Path, config_dir: Option<&Path>) -> io::Result<Vec<Window>> {
+        if let Some(windows) = fresh_snapshot(path, LIVE_TTL_SECONDS) {
+            return Ok(windows);
+        }
+        let backoff = path.with_extension("backoff");
+        if let Some(until) = fs::read_to_string(&backoff)
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|until| *until > now())
+        {
+            return Err(rate_limited(until - now()));
+        }
+        match claude_usage::fetch(config_dir)? {
+            claude_usage::Live::Usage(value) => {
+                let windows = api_windows(&value)?;
+                self.save_snapshot(path, &windows)?;
+                Ok(windows)
+            }
+            claude_usage::Live::RateLimited(seconds) => {
+                storage::save(&backoff, &(now() + seconds).to_string())?;
+                Err(rate_limited(seconds))
+            }
+        }
+    }
+
+    fn save_snapshot(&self, path: &Path, windows: &[Window]) -> io::Result<()> {
+        let snapshot = Snapshot {
+            observed: now(),
+            windows: windows.to_vec(),
+        };
+        storage::save(path, &serde_json::to_string(&snapshot)?)
     }
 
     fn snapshot_path(&self, data: &Path) -> std::path::PathBuf {
@@ -156,10 +248,10 @@ impl Accounts {
     ///
     /// The selection or the profile directory could not be read.
     pub fn cached_quota(&self) -> io::Result<Option<CachedQuota>> {
-        let Some(profile) = self.current()? else {
-            return Ok(None);
+        let path = match self.current()? {
+            Some(profile) => self.snapshot_path(&self.store.data_dir(&profile)?),
+            None => self.options.with_extension("quota"),
         };
-        let path = self.snapshot_path(&self.store.data_dir(&profile)?);
         let Ok(raw) = fs::read(path) else {
             return Ok(None);
         };
@@ -194,35 +286,13 @@ impl Accounts {
                     return Err(io::Error::other("Codex identity mismatch"));
                 }
                 let windows = windows(&account["limits"], false)?;
-                let snapshot = Snapshot {
-                    observed: now(),
-                    windows: windows.clone(),
-                };
-                storage::save(
-                    &self.snapshot_path(&data),
-                    &serde_json::to_string(&snapshot)?,
-                )?;
+                self.save_snapshot(&self.snapshot_path(&data), &windows)?;
                 Ok(windows)
             }
-            Provider::Claude => {
-                let raw = fs::read(self.snapshot_path(&data)).map_err(|_| {
-                    io::Error::other("no usage yet; configure halte quota claude --record in the Claude status line")
-                })?;
-                let report: Snapshot = serde_json::from_slice(&raw)?;
-                if now()
-                    .checked_sub(report.observed)
-                    .is_none_or(|age| age > 900)
-                    || report.windows.is_empty()
-                    || report.windows.iter().any(|w| {
-                        !(0.0..=100.0).contains(&w.used) || w.reset.is_some_and(|t| t <= now())
-                    })
-                {
-                    return Err(io::Error::other(
-                        "stale Claude usage; wait for a new status line update",
-                    ));
-                }
-                Ok(report.windows)
-            }
+            Provider::Claude => fresh_snapshot(&self.snapshot_path(&data), STALE_SECONDS)
+                .ok_or_else(|| {
+                    io::Error::other("stale Claude usage; open the quota view to refresh it")
+                }),
         }
     }
 
@@ -278,5 +348,86 @@ impl Accounts {
         }
         eprintln!("halte: limit reached; no verified alternative available");
         Ok(current)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn api_windows_read_percent_utilization() {
+        let cases = [
+            (
+                "both windows",
+                json!({
+                    "five_hour": {"utilization": 23.0, "resets_at": "2026-12-13T15:00:00Z"},
+                    "seven_day": {"utilization": 51.5, "resets_at": null},
+                    "seven_day_opus": null
+                }),
+                Some(vec![
+                    ("five_hour", 23.0, Some(1_797_174_000)),
+                    ("seven_day", 51.5, None),
+                ]),
+            ),
+            (
+                "out of range",
+                json!({"five_hour": {"utilization": 140.0}}),
+                None,
+            ),
+            ("empty", json!({}), None),
+        ];
+        for (name, value, expected) in cases {
+            let actual = api_windows(&value).ok().map(|windows| {
+                windows
+                    .into_iter()
+                    .map(|w| (w.name, w.used, w.reset))
+                    .collect::<Vec<_>>()
+            });
+            let expected = expected.map(|rows| {
+                rows.into_iter()
+                    .map(|(n, u, r)| (n.to_owned(), u, r))
+                    .collect::<Vec<_>>()
+            });
+            assert_eq!(actual, expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn fresh_snapshot_rejects_old_or_reset_windows() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target")
+            .join(format!("test-snapshot-{}.json", std::process::id()));
+        let now = now();
+        let window = |used: f64, reset: Option<u64>| Window {
+            name: "five_hour".into(),
+            used,
+            reset,
+        };
+        let cases = [
+            ("fresh", now - 60, window(10.0, Some(now + 600)), true),
+            ("too old", now - 3_600, window(10.0, Some(now + 600)), false),
+            (
+                "already reset",
+                now - 60,
+                window(10.0, Some(now - 1)),
+                false,
+            ),
+            ("no reset time", now - 60, window(10.0, None), true),
+        ];
+        let mut results = Vec::new();
+        for (name, observed, window, expected) in cases {
+            let snapshot = Snapshot {
+                observed,
+                windows: vec![window],
+            };
+            fs::write(&path, serde_json::to_string(&snapshot).unwrap()).unwrap();
+            results.push((name, fresh_snapshot(&path, 600).is_some(), expected));
+        }
+        fs::remove_file(&path).unwrap();
+        for (name, actual, expected) in results {
+            assert_eq!(actual, expected, "{name}");
+        }
     }
 }

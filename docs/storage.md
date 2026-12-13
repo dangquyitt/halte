@@ -27,6 +27,8 @@ Managed launches set `CODEX_HOME` or `CLAUDE_CONFIG_DIR` to the profile’s `dat
 
 On Unix, Halte creates private directories with mode `0700` and its metadata and selection files with mode `0600`. These files are unencrypted. Keep credentials, transcripts and raw provider output out of bug reports.
 
+Halte reads a Claude login token only for the [usage request](cli.md#claude-usage) and keeps it in memory. It saves the last quota reading of each profile beside its data (`quota.json` for Codex, `usage.json` for Claude) and of each system login in the state directory (`active/<provider>.quota`). A Claude rate limit stores the time of the next allowed request in a `.backoff` file next to the reading. `active/<provider>.system` holds the email of the system login. None of these files contain tokens.
+
 ## Platform directories
 
 Run `halte config` for the actual paths on your machine. [AppPaths](../crates/halte-core/src/paths.rs) resolves these defaults.

@@ -28,6 +28,7 @@ enum Report {
 
 pub fn run(screen: Screen) -> io::Result<Option<Outcome>> {
     let paths = AppPaths::discover()?;
+    paths.ensure_directories()?;
     let snapshots = overview(&paths)?;
     let mut app = App::new(screen, sections(&paths, &snapshots, &[]));
     let (sender, receiver) = channel();
@@ -97,7 +98,12 @@ fn sections(paths: &AppPaths, snapshots: &[Overview], previous: &[Section]) -> V
             let native = previous
                 .iter()
                 .find(|section| section.provider == snapshot.provider)
-                .map_or(Native::Loading, |s| s.native.clone());
+                .map(|s| s.native.clone())
+                .unwrap_or_else(|| {
+                    Accounts::new(paths, snapshot.provider)
+                        .cached_system_login()
+                        .map_or(Native::Loading, Native::Email)
+                });
             let kept = kept.map(|s| s.quota.clone());
             Section {
                 provider: snapshot.provider,
@@ -105,13 +111,7 @@ fn sections(paths: &AppPaths, snapshots: &[Overview], previous: &[Section]) -> V
                 retained: snapshot.retained.iter().map(account).collect(),
                 effective: snapshot.effective.clone(),
                 auto: snapshot.auto,
-                quota: kept.unwrap_or(
-                    if snapshot.effective.is_some() || snapshot.provider == Provider::Codex {
-                        Quota::Loading
-                    } else {
-                        Quota::Hidden
-                    },
-                ),
+                quota: kept.unwrap_or(Quota::Loading),
                 cached,
                 native,
             }
@@ -139,12 +139,11 @@ fn fetch_quota(app: &App, sender: &Sender<Report>) {
 
 fn fetch_native(app: &App, sender: &Sender<Report>) {
     for section in app.visible() {
-        if section.native != Native::Loading {
-            continue;
-        }
         let (provider, sender) = (section.provider, sender.clone());
         std::thread::spawn(move || {
-            let native = match provider.native_email() {
+            let lookup =
+                AppPaths::discover().and_then(|p| Accounts::new(&p, provider).system_login());
+            let native = match lookup {
                 Ok(Some(email)) => Native::Email(email),
                 Ok(None) => Native::SignedOut,
                 Err(_) => Native::Unknown,
