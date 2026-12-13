@@ -160,6 +160,32 @@ impl Accounts {
         self.provider.launch(Some(&data), &[])
     }
 
+    /// Permanently delete a local profile, including its settings and history.
+    ///
+    /// The confirmation callback receives the resolved profile under the provider
+    /// lock. Return an error to cancel. Avoid calling mutating methods from the
+    /// callback. Removal does not invoke provider logout.
+    ///
+    /// Returns the replacement profile if a new default was selected.
+    ///
+    /// # Errors
+    ///
+    /// Resolution, confirmation, deletion or the subsequent selection update failed.
+    pub fn remove(
+        &self,
+        selector: &str,
+        state: ProfileState,
+        confirm: impl FnOnce(&Profile) -> io::Result<()>,
+    ) -> io::Result<Option<Profile>> {
+        let _lock = self.store.lock()?;
+        let profile = self.resolve_in(selector, state)?;
+        // Keep the lock through confirmation so another writer cannot change
+        // which profile the user is about to delete.
+        confirm(&profile)?;
+        self.store.remove(&profile)?;
+        self.replace_default(&profile)
+    }
+
     /// Sign out a profile by email or ID, or the selected profile for `None`. Keep local history.
     ///
     /// # Errors
