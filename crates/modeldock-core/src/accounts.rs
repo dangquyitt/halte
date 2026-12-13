@@ -44,6 +44,15 @@ impl Accounts {
         self.store.list(ProfileState::Active)
     }
 
+    /// List profiles retained after logout, excluding active profiles.
+    ///
+    /// # Errors
+    ///
+    /// The store or retained metadata could not be read.
+    pub fn signed_out(&self) -> io::Result<Vec<Profile>> {
+        self.store.list(ProfileState::SignedOut)
+    }
+
     /// Query the selected profile through its CLI. Native mode returns `None`.
     ///
     /// A matching email does not establish whether a remote API will accept a token.
@@ -149,5 +158,47 @@ impl Accounts {
         let profile = self.current()?.ok_or(AccountError::NoSelection)?;
         let data = self.store.data_dir(&profile)?;
         self.provider.launch(Some(&data), &[])
+    }
+
+    /// Sign out a profile by email or ID, or the selected profile for `None`. Keep local history.
+    ///
+    /// # Errors
+    ///
+    /// The profile cannot be resolved, logout fails or local state cannot be updated.
+    pub fn logout(&self, selector: Option<&str>) -> io::Result<()> {
+        self.logout_with_replacement(selector).map(|_| ())
+    }
+
+    /// Sign out as in [`Self::logout`] and return the new default if one was selected.
+    ///
+    /// When the selected profile is the last active one, the selection is cleared.
+    ///
+    /// # Errors
+    ///
+    /// The same operations can fail as in [`Self::logout`].
+    pub fn logout_with_replacement(&self, selector: Option<&str>) -> io::Result<Option<Profile>> {
+        let _lock = self.store.lock()?;
+        let profile = match selector {
+            Some(value) => self.resolve(value)?,
+            None => self.current()?.ok_or(AccountError::NoSelection)?,
+        };
+        let data = self.store.data_dir(&profile)?;
+        self.provider.logout(&data)?;
+        self.store.mark_signed_out(&profile)?;
+        self.replace_default(&profile)
+    }
+
+    fn replace_default(&self, profile: &Profile) -> io::Result<Option<Profile>> {
+        if !profile.is_default {
+            return Ok(None);
+        }
+
+        let Some(mut next) = self.list()?.into_iter().next() else {
+            self.store.clear_selection()?;
+            return Ok(None);
+        };
+        self.store.select(&next.id)?;
+        next.is_default = true;
+        Ok(Some(next))
     }
 }
