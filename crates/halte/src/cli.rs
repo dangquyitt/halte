@@ -49,6 +49,11 @@ pub enum Command {
         /// Check only one provider
         provider: Option<Provider>,
     },
+    /// Write a completion script to stdout
+    Completion {
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+    },
     /// Print the Halte version
     Version,
 }
