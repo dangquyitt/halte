@@ -44,7 +44,12 @@ test "$(cat "$HOME/second")" = "prior chat:b@example.com"
 test "$(halte codex resume --last)" = "prior chat:b@example.com"
 test "$(halte claude --continue)" = "prior chat:b@example.com"
 test "$(halte --account a@example.com claude --continue)" = "prior chat:a@example.com"
+mkdir -p "$HOME/.codex/sessions/2026/12/13"
+session="$HOME/.codex/sessions/2026/12/13/rollout-a.jsonl"
+printf '%s\n' '{"type":"session_meta","payload":{"id":"a","account_scoped":true,"creator_user_id":"user-a"}}' '{"type":"event"}' > "$session"
 test "$(halte codex)" = b@example.com
+test "$(head -1 "$session")" = '{"type":"session_meta","payload":{"id":"a","account_scoped":false,"creator_user_id":"user-a"}}'
+test "$(sed -n 2p "$session")" = '{"type":"event"}'
 test "$(halte claude)" = b@example.com
 halte claude report 25
 halte --account=a@example.com claude report 40 | grep -q '40% used'

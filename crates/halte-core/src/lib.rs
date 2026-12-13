@@ -27,6 +27,7 @@ pub mod paths;
 mod profile;
 pub mod provider;
 pub mod quota;
+mod sessions;
 mod shared;
 mod storage;
 mod store;
