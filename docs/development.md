@@ -4,14 +4,14 @@
 
 ## Rust workspace
 
-The [workspace](../Cargo.toml) contains two packages. The [halte binary](../crates/halte/src/main.rs) owns the terminal interface. The [halte-core library](../crates/halte-core/src/lib.rs) provides account operations. In Rust source the library name is `halte_core`.
+The [workspace](../Cargo.toml) contains two packages. The [halte binary](../crates/halte-cli/src/main.rs) owns the terminal interface. The [halte-core library](../crates/halte-core/src/lib.rs) provides account operations. In Rust source the library name is `halte_core`.
 
 ### Trace a command
 
 Follow `halte use codex --global me@example.com` through these modules.
 
-1. [cli.rs](../crates/halte/src/cli.rs) parses the arguments into `Command::Use`.
-2. [commands.rs](../crates/halte/src/commands.rs) handles the CLI options and calls `Accounts::select`.
+1. [cli.rs](../crates/halte-cli/src/cli.rs) parses the arguments into `Command::Use`.
+2. [commands.rs](../crates/halte-cli/src/commands.rs) handles the CLI options and calls `Accounts::select`.
 3. [accounts.rs](../crates/halte-core/src/accounts.rs) holds the provider lock, resolves the email or ID and checks the profile directory.
 4. [store.rs](../crates/halte-core/src/store.rs) maps the selection to a file. [storage.rs](../crates/halte-core/src/storage.rs) writes a private temporary file, syncs it and renames it into place.
 
@@ -22,7 +22,7 @@ error: multiple profiles match this account
 help: use the profile ID from 'halte auth list --ids'
 ```
 
-[output.rs](../crates/halte/src/output.rs) formats account data for stdout. [diagnostics.rs](../crates/halte/src/diagnostics.rs) handles runtime errors, hints and notices on stderr. Clap handles usage errors. Interactive provider commands inherit the terminal and may print their own messages. Never paste raw authentication output into logs.
+[output.rs](../crates/halte-cli/src/output.rs) formats account data for stdout. [diagnostics.rs](../crates/halte-cli/src/diagnostics.rs) handles runtime errors, hints and notices on stderr. Clap handles usage errors. Interactive provider commands inherit the terminal and may print their own messages. Never paste raw authentication output into logs.
 
 ### Rust style
 
@@ -96,7 +96,7 @@ The parameter `out: &mut impl Write` accepts a mutable reference to anything tha
 ### Reading the code
 
 1. [Cargo.toml](../Cargo.toml) defines the workspace. Both packages share `Cargo.lock` and the `target/` build directory.
-2. [Clap](../crates/halte/src/cli.rs) parses arguments. The [auth commands](../crates/halte/src/commands/auth.rs) print the results. With no provider filter, it visits Codex first and Claude second.
+2. [Clap](../crates/halte-cli/src/cli.rs) parses arguments. The [auth commands](../crates/halte-cli/src/commands/auth.rs) print the results. With no provider filter, it visits Codex first and Claude second.
 3. [The account store](../crates/halte-core/src/store.rs) reads directories and returns profile data. A future desktop UI can call the same function and choose how to display the results.
 
 ### Understanding the function signature
@@ -124,13 +124,13 @@ cargo test --workspace --all-features --locked
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 ```
 
-The [profile tests](../crates/halte-core/tests/profiles.rs) and [CLI tests](../crates/halte/tests/paths.rs) use temporary data under `target/`.
+The [profile tests](../crates/halte-core/tests/profiles.rs) and [CLI tests](../crates/halte-cli/tests/paths.rs) use temporary data under `target/`.
 
 See [account storage](storage.md) for the profile layout, selection files and permissions.
 
 ## Lesson 2 — Parse a provider
 
-Follow the argument `codex` from the [CLI](../crates/halte/src/main.rs) into the [Provider enum](../crates/halte-core/src/provider.rs).
+Follow the argument `codex` from the [CLI](../crates/halte-cli/src/main.rs) into the [Provider enum](../crates/halte-core/src/provider.rs).
 
 ```sh
 cargo run --quiet -- auth list codex
@@ -158,10 +158,10 @@ Follow [Accounts::login](../crates/halte-core/src/accounts.rs) into [provider pr
 - Codex uses a bidirectional pipe to its [app server](https://learn.chatgpt.com/docs/app-server). Halte initializes the connection and sends `account/read`. The response ID distinguishes replies from unrelated notifications.
 - The account directory becomes visible in `auth list` once the metadata file is published. A per-provider file lock serializes changes to the default selection. The lock is released automatically when its file handle leaves scope.
 
-Run `cargo test --test login` to exercise the workflow with [simulated providers](../crates/halte/tests/login.rs). The test runs without network access or personal credentials.
+Run `cargo test --test login` to exercise the workflow with [simulated providers](../crates/halte-cli/tests/login.rs). The test runs without network access or personal credentials.
 
 ## Lesson 4 — Optional arguments and error propagation
 
 In [Accounts::logout_with_replacement](../crates/halte-core/src/accounts.rs), `selector: Option<&str>` represents both forms of the command. A missing selector means `None`, while an email or ID becomes `Some(value)`. The CLI calls `as_deref()` to borrow the text from its `Option<String>` without copying it.
 
-The `?` after `self.provider.logout(&data)` returns early if the provider fails. Only after success does Halte write the `.signed-out` marker and update the selection. The [integration test](../crates/halte/tests/login.rs) simulates a rejected logout and verifies that the original profile still launches.
+The `?` after `self.provider.logout(&data)` returns early if the provider fails. Only after success does Halte write the `.signed-out` marker and update the selection. The [integration test](../crates/halte-cli/tests/login.rs) simulates a rejected logout and verifies that the original profile still launches.

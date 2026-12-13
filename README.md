@@ -45,7 +45,7 @@ personal@example.com
 From the root of a local checkout, install the CLI and enable the shell functions in the current terminal.
 
 ```zsh
-cargo install --locked --path crates/halte
+cargo install --locked --path crates/halte-cli
 export PATH="$HOME/.cargo/bin:$PATH"
 eval "$(halte shell zsh)"
 halte doctor codex
