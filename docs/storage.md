@@ -1,36 +1,53 @@
-# Account storage
+# Storage and privacy
 
-Run `halte config` to locate the [platform directories](development.md#platform-directories) on your machine.
+Halte manages a login directory for each account. On Unix, accounts share local conversation history and selected settings. Anyone with access to the shared files can read them, regardless of which account is selected.
+
+## Shared history
+
+On every managed launch, Halte links the following paths in the profile’s `data/` directory to the provider’s home. Sharing is always enabled on Unix.
+
+| Provider | Shared paths | Linked only if already present in the provider home |
+| --- | --- | --- |
+| Codex (`~/.codex`) | `sessions/`, `archived_sessions/`, `history.jsonl`, `session_index.jsonl`, `skills/`, `plugins/`, `rules/` | `config.toml`, `AGENTS.md` |
+| Claude Code (`~/.claude`) | `projects/`, `file-history/`, `history.jsonl`, `skills/`, `plugins/`, `commands/`, `agents/`, `plans/`, `output-styles/` | `settings.json`, `CLAUDE.md` |
+
+Codex also uses `~/.codex` for `CODEX_SQLITE_HOME`. Claude account metadata and user MCP servers in `~/.claude.json` stay separate. Project MCP settings stay in the project. Edits to shared configuration can change routing, hooks and commands for managed and native sessions.
+
+When a private entry already exists, Halte moves it beside `data/` as `isolated-<name>` before creating the link. It leaves those transcripts out of the shared history. If an application replaces a link, Halte refuses to overwrite an existing backup. Close clients and inspect both paths before retrying.
+
+## Credentials
+
+Managed launches set `CODEX_HOME` or `CLAUDE_CONFIG_DIR` to the profile’s `data/` directory and filter provider-specific authentication and routing variables. Codex uses file credentials. Claude Code can also use macOS Keychain. Native mode inherits the original environment.
+
+On Unix, Halte creates private directories with mode `0700` and its metadata and selection files with mode `0600`. These files are unencrypted. Keep credentials, transcripts and raw provider output out of bug reports.
+
+## Platform directories
+
+Run `halte config` for the actual paths on your machine. [AppPaths](../crates/halte-core/src/paths.rs) resolves these defaults.
+
+| Purpose | macOS | Linux default |
+|---|---|---|
+| Configuration | `~/Library/Application Support/com.halte.Halte` | `~/.config/halte` |
+| Data | `~/Library/Application Support/com.halte.Halte` | `~/.local/share/halte` |
+| State | `~/Library/Application Support/com.halte.Halte/state` | `~/.local/state/halte` |
+| Cache | `~/Library/Caches/com.halte.Halte` | `~/.cache/halte` |
 
 ## Profile layout
 
-Each managed profile lives under `accounts/<provider>/<id>/` in the data directory. Halte assigns a random ID before login so the directory stays in place when the provider returns the email.
+Halte assigns a random ID before login. Look under `accounts/<provider>/<id>/` in the data directory.
 
 | Entry | Contents |
 | --- | --- |
 | `account.json` | Email reported by the provider |
-| `data/` | Provider settings, local credentials and session history |
-| `.signed-out` | Marker created after a successful logout |
+| `data/` | Private provider files and links to shared files |
+| `quota.json` or `usage.json` | Codex or Claude usage readings, when available |
+| `.signed-out` | Marker created after successful logout |
+| `isolated-*` | Private entries moved aside during linking |
 
-Halte rejects a second active profile with the same provider and email. Older profiles can still use email-based directory names. If an email matches several profiles, use `halte auth list --ids` to select one by ID.
+Signing out keeps the directory. [Removing a profile](cli.md#sign-out-and-remove-local-data) deletes its private files and backups. The targets of shared links and external Keychain entries survive removal.
 
 ## Account selection
 
 The state file `active/<provider>` contains the selected profile ID or `--native`. A one-off `--account` selection applies only to that launch. It leaves the saved selection untouched. Running clients keep their original profile.
 
 Halte serializes updates with a per-provider lock. It writes the new selection to a temporary file in the same directory, syncs the file and renames it into place.
-
-## Permissions and credentials
-
-On Unix, Halte creates private directories with mode `0700` and metadata and selection files with mode `0600`. These permissions restrict access. They do not encrypt the files.
-
-Codex stores credentials in the profile directory. Claude Code can also use macOS Keychain. [Removing a local profile](cli.md#remove-local-data) deletes its directory and history. It does not revoke remote access or clear external Keychain entries.
-
-## Workspace sharing
-
-On Unix, sharing is always on. Each launch links an allowlist in the profile's data directory to the native provider home. Existing local entries move beside data under isolated-* names. New profiles join on their first managed launch. Shared files survive profile removal. This does not merge private transcripts.
-
-- Codex shares sessions, archived sessions, history and session index, skills, plugins, rules and existing config.toml and AGENTS.md. Managed launches point CODEX_SQLITE_HOME to ~/.codex. The CLI credential store stays in file mode for managed profiles.
-- Claude shares projects, file history, history.jsonl, skills, plugins, commands, agents, plans, output styles and existing settings.json and CLAUDE.md. Account metadata, credentials and user MCP servers kept in ~/.claude.json remain separate. Project MCP settings remain in the project.
-
-Shared configuration can affect routing, hooks and MCP commands for all linked accounts. An application replacing a symlink with a new file can break sharing. Halte refuses to overwrite an existing backup. Close clients and inspect the reported path before retrying.
