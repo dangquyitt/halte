@@ -44,6 +44,19 @@ impl Accounts {
         self.store.list(ProfileState::Active)
     }
 
+    /// Check the selection and active profile directories without starting a provider.
+    ///
+    /// # Errors
+    ///
+    /// The selection is invalid or an active profile has inaccessible data.
+    pub fn check_storage(&self) -> io::Result<()> {
+        self.current()?;
+        for profile in self.list()? {
+            self.store.data_dir(&profile)?;
+        }
+        Ok(())
+    }
+
     /// List profiles retained after logout, excluding active profiles.
     ///
     /// # Errors
