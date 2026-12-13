@@ -23,7 +23,7 @@ fn suggestion(error: &io::Error) -> Option<&'static str> {
     let cause = error.get_ref()?.downcast_ref::<AccountError>()?;
     Some(match cause {
         AccountError::Duplicate => {
-            "select the existing profile with 'halte auth switch <provider>'"
+            "select the existing profile with 'halte use <provider> --global'"
         }
         AccountError::Unknown => "run 'halte auth list' or 'halte auth list --signed-out'",
         AccountError::Ambiguous => "use the profile ID from 'halte auth list --ids'",
@@ -31,7 +31,7 @@ fn suggestion(error: &io::Error) -> Option<&'static str> {
             "sign in with 'halte auth login <provider>' or select an existing profile"
         }
         AccountError::Unavailable | AccountError::MissingData => {
-            "select another profile or run 'halte auth switch <provider> --native'"
+            "choose a profile with 'halte use <provider>' or clear the pin with 'halte use <provider> --reset'"
         }
     })
 }
@@ -40,7 +40,7 @@ pub fn default_changed(provider: Provider) {
     let _ = writeln!(
         io::stderr().lock(),
         "info: default {provider} profile changed. \
-         Run 'halte auth current {provider}' to check it"
+         Run 'halte current {provider}' to check it"
     );
 }
 

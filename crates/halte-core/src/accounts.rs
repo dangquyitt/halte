@@ -95,7 +95,28 @@ impl Accounts {
     ///
     /// The selection is unreadable or points to an unavailable profile.
     pub fn current(&self) -> io::Result<Option<Profile>> {
-        self.store.current()
+        match std::env::var(self.provider.terminal_key()) {
+            Err(std::env::VarError::NotPresent) => self.store.current(),
+            Ok(id) if id == store::NATIVE => Ok(None),
+            Ok(id) => self
+                .list()?
+                .into_iter()
+                .find(|p| p.id == id)
+                .map(Some)
+                .ok_or_else(|| AccountError::Unavailable.into()),
+            Err(_) => Err(AccountError::Unavailable.into()),
+        }
+    }
+
+    /// Resolve a terminal selection without writing the global default.
+    ///
+    /// # Errors
+    ///
+    /// The selector is ambiguous, unknown or missing its data directory.
+    pub fn terminal_id(&self, selector: &str) -> io::Result<String> {
+        let profile = self.resolve(selector)?;
+        self.store.data_dir(&profile)?;
+        Ok(profile.id)
     }
 
     /// Start the official login flow and save a new managed profile.

@@ -26,8 +26,7 @@ fn doctor_checks_path_and_storage_without_creating_profiles() -> std::io::Result
     assert!(!all.status.success());
     assert!(String::from_utf8_lossy(&all.stdout).contains("error\tclaude"));
     assert_eq!(fs::read_dir(&home)?.count(), 2);
-    let paths: serde_json::Value =
-        serde_json::from_slice(&run(&["config", "paths", "--json"])?.stdout)?;
+    let paths: serde_json::Value = serde_json::from_slice(&run(&["config", "--json"])?.stdout)?;
     let data = std::path::Path::new(paths["data"].as_str().expect("data path"));
     fs::create_dir_all(data)?;
     fs::write(data.join("accounts"), "not a directory")?;

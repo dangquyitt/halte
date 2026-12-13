@@ -21,16 +21,16 @@
 Halte keeps your work and personal logins separate. Sign in once per account, choose a profile, then run the same `codex` or `claude` command you use today. Each provider has its own selection.
 
 ```console
-$ halte auth current codex
+$ halte current codex
 personal@example.com
-$ halte auth switch codex work@example.com
-$ halte auth current codex
+$ halte use codex --global work@example.com
+$ halte current codex
 work@example.com
-$ halte auth current claude
+$ halte current claude
 personal@example.com
 ```
 
-**Switches apply to the next launch** in every integrated zsh terminal. Running sessions keep their original account. Halte is under active development with macOS and zsh as the primary environment.
+**Switches apply to the next launch** in integrated terminals that follow the default. Use [`halte use`](docs/cli.md#per-terminal-accounts) to pin a different account in one terminal. Running sessions keep their original account. Halte is under active development with macOS and zsh as the primary environment.
 
 ## Getting started
 
@@ -61,11 +61,11 @@ For Claude Code, run `halte doctor claude` instead. To enable switching in new t
 halte auth login codex
 halte auth login codex
 halte auth list codex
-halte auth switch codex
+halte use codex --global
 codex
 ```
 
-Choose a different account in the browser on the second login. Halte rejects a second active profile with the same provider and email. The switch command opens a numbered menu. For scripts, pass an email or profile ID directly.
+Choose a different account in the browser on the second login. Halte rejects a second active profile with the same provider and email. Use `halte use` for this terminal or `halte use --global` for the global default. Choose a provider and account with ↑/↓ and Enter. Esc cancels. For scripts, pass an email or profile ID directly.
 
 ### Inspect or restore a selection
 
@@ -73,16 +73,18 @@ Choose a different account in the browser on the second login. Halte rejects a s
 | --- | --- |
 | Check the identity reported by each managed CLI | `halte auth status` |
 | Read local selections without starting providers | `halte auth status --local --json` |
-| Choose a Claude Code account | `halte auth switch claude work@example.com` |
-| Restore the original Codex environment | `halte auth switch codex --native` |
+| Choose a Claude Code account | `halte use claude --global work@example.com` |
+| Pin this zsh terminal to a Codex profile | `halte use codex work@example.com` |
+| Follow the global selection again | `halte use codex --reset` |
+| Restore the original Codex environment | `halte use codex --global --native` |
 | Sign out while keeping session history | `halte auth logout codex` |
-| Inspect storage directories | `halte config paths` |
+| Inspect storage directories | `halte config` |
 
 See the [CLI reference](docs/cli.md) for completion scripts, exit behavior and [permanent profile removal](docs/cli.md#remove-local-data).
 
 ## How it works
 
-Halte sets `CODEX_HOME` or `CLAUDE_CONFIG_DIR` for the launched process. By default each profile has its own settings and session history. On Unix, opt into [shared history and quota checks](docs/cli.md#shared-history) per provider. Shells without the integration, absolute executable paths and IDE launches can bypass the selection. Use the absolute path of the original executable to bypass both zsh functions and PATH launchers.
+Halte sets `CODEX_HOME` or `CLAUDE_CONFIG_DIR` for the launched process. On Unix, managed profiles share [local history and selected settings](docs/cli.md#shared-history) with the default provider home by default. Run `halte share codex off` or `halte share claude off` before launch to keep profiles isolated. Quota checks are optional. Shells without the integration, absolute executable paths and IDE launches can bypass the selection. Use the absolute path of the original executable to bypass both zsh functions and PATH launchers.
 
 **Treat profile directories as sensitive.** Codex stores credentials in files. Claude Code can use macOS Keychain. Keep profile directories, session logs and raw authentication output out of issues and commits. See [storage design](docs/storage.md) and [platform paths](docs/development.md#platform-directories).
 

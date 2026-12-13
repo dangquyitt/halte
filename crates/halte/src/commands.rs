@@ -15,13 +15,54 @@ use std::io::{self, Write};
 pub fn execute(command: Command, out: &mut impl Write) -> io::Result<()> {
     match command {
         Command::Shell(Shell::Zsh) => write!(out, "{}", include_str!("../shell/halte.zsh")),
+        Command::Use {
+            provider,
+            selector,
+            global,
+            native,
+            reset,
+        } => {
+            let Some(provider) = crate::prompt::provider(provider)? else {
+                return Ok(());
+            };
+            let key = provider.terminal_key();
+            if reset {
+                return writeln!(out, "unset {key}");
+            }
+            let paths = AppPaths::discover()?;
+            let accounts = Accounts::new(&paths, provider);
+            let selector = if native {
+                "--native".to_owned()
+            } else {
+                let Some(selector) =
+                    crate::prompt::selector(&accounts, provider, selector, !global)?
+                else {
+                    return Ok(());
+                };
+                selector
+            };
+            if global {
+                paths.ensure_directories()?;
+                return accounts.select(&selector);
+            }
+            let id = if native {
+                selector
+            } else {
+                accounts.terminal_id(&selector)?
+            };
+            // Legacy IDs may contain shell metacharacters, including single quotes.
+            writeln!(out, "export {key}='{}'", id.replace('\'', "'\\''"))
+        }
+        Command::Current { provider } => {
+            let profile = Accounts::new(&AppPaths::discover()?, provider).current()?;
+            writeln!(out, "{}", crate::output::selected_email(profile.as_ref()))
+        }
         Command::Doctor { provider } => doctor::execute(provider, &AppPaths::discover()?, out),
         Command::Completion { shell } => {
             let mut script = Vec::new();
             clap_complete::generate(shell, &mut Cli::command(), "halte", &mut script);
             out.write_all(&script)
         }
-        Command::Version => writeln!(out, "halte {}", env!("CARGO_PKG_VERSION")),
         Command::Run { provider, args } => {
             Accounts::new(&AppPaths::discover()?, provider).launch_args(&args)
         }
@@ -73,7 +114,7 @@ pub fn execute(command: Command, out: &mut impl Write) -> io::Result<()> {
             Ok(())
         }
         Command::Auth(command) => auth::execute(command, &AppPaths::discover()?, out),
-        Command::Config(command) => config::execute(command, &AppPaths::discover()?, out),
+        Command::Config { json } => config::execute(json, &AppPaths::discover()?, out),
     }
 }
 

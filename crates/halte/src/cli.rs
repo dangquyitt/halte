@@ -12,32 +12,65 @@ use std::ffi::OsString;
     after_help = concat!(
         "Examples:\n",
         "  halte auth login codex\n",
-        "  halte auth status\n",
-        "  halte config paths\n",
-        "  halte help auth switch",
+        "  halte use                 # choose for this terminal\n",
+        "  halte use --global        # choose the global default\n",
+        "  halte current codex       # check this terminal",
     )
 )]
 pub struct Cli {
     #[command(subcommand)]
-    pub command: Command,
+    pub command: Option<Command>,
 }
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Manage subscription logins and account selection
+    /// Sign in, list accounts, check status, sign out or remove profiles
     #[command(
         subcommand,
         after_help = concat!(
             "Providers: codex, claude\n\n",
             "Examples:\n",
             "  halte auth list --ids\n",
-            "  halte auth switch codex me@example.com",
+            "  halte auth status codex",
         )
     )]
     Auth(Auth),
-    /// Inspect local configuration
-    #[command(subcommand, after_help = "Examples:\n  halte config paths")]
-    Config(Config),
+    /// Choose an account for this terminal or set the global default
+    #[command(after_help = concat!(
+        "Omit the provider or account to choose with ↑/↓ and Enter. Esc cancels.\n",
+        "A terminal pin overrides the global default. Running sessions keep their account.\n",
+        "For ambiguous emails, use the ID from 'halte auth list --ids'.\n\n",
+        "Examples:\n",
+        "  halte use codex work@example.com\n",
+        "  halte use codex --global\n",
+        "  halte use claude --native\n",
+        "  halte use codex --reset\n\n",
+        "Without zsh integration: eval \"$(halte use codex work@example.com)\"",
+    ))]
+    Use {
+        provider: Option<Provider>,
+        #[arg(value_name = "EMAIL_OR_ID")]
+        selector: Option<String>,
+        /// Save the default for all unpinned terminals
+        #[arg(long)]
+        global: bool,
+        /// Use the original CLI environment
+        #[arg(long, conflicts_with = "selector")]
+        native: bool,
+        /// Clear this terminal's pin and follow the global default
+        #[arg(long, conflicts_with_all = ["selector", "native", "global"])]
+        reset: bool,
+    },
+    /// Print the effective email in this terminal or 'native' for one provider
+    #[command(after_help = "Examples:\n  halte current codex")]
+    Current { provider: Provider },
+    /// Print storage directories without creating them
+    #[command(after_help = "Examples:\n  halte config\n  halte config --json")]
+    Config {
+        /// Print a JSON object keyed by directory type
+        #[arg(long)]
+        json: bool,
+    },
     /// Integrate Halte into your shell
     #[command(subcommand, after_help = "Examples:\n  halte shell zsh")]
     Shell(Shell),
@@ -73,8 +106,6 @@ pub enum Command {
     },
     /// Check quota before launching and select a verified alternative if exhausted
     Auto { provider: Provider, mode: Mode },
-    /// Print the Halte version
-    Version,
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -90,11 +121,11 @@ pub enum Auth {
         after_help = concat!(
             "The first login selects the profile unless native mode is explicit.\n\n",
             "Examples:\n",
-            "  halte auth login codex\n",
+            "  halte auth login          # choose a provider\n",
             "  halte auth login claude",
         )
     )]
-    Login { provider: Provider },
+    Login { provider: Option<Provider> },
     /// Sign out the specified profile or the selected one. Keep session files.
     #[command(
         after_help = concat!(
@@ -143,9 +174,6 @@ pub enum Auth {
         #[arg(long)]
         json: bool,
     },
-    /// Print the selected email or 'native' for one provider
-    #[command(after_help = "Examples:\n  halte auth current codex")]
-    Current { provider: Provider },
     /// Check the selected managed identity through each provider CLI
     #[command(
         after_help = concat!(
@@ -164,36 +192,6 @@ pub enum Auth {
         #[arg(long)]
         json: bool,
     },
-    /// Select an account for future launches in integrated shells
-    #[command(
-        after_help = concat!(
-            "Use the ID from 'halte auth list --ids' for ambiguous emails.\n",
-            "Omit the selector in a terminal to choose from a numbered list.\n",
-            "Existing sessions keep their original account.\n\n",
-            "Examples:\n",
-            "  halte auth switch codex me@example.com\n",
-            "  halte auth switch claude --native",
-        )
-    )]
-    Switch {
-        provider: Provider,
-        #[arg(value_name = "EMAIL_OR_ID")]
-        selector: Option<String>,
-        /// Return to the original provider configuration
-        #[arg(long, conflicts_with = "selector")]
-        native: bool,
-    },
-}
-
-#[derive(Subcommand)]
-pub enum Config {
-    /// Print storage directories without creating them
-    #[command(after_help = "Examples:\n  halte config paths\n  halte config paths --json")]
-    Paths {
-        /// Print a JSON object keyed by directory type
-        #[arg(long)]
-        json: bool,
-    },
 }
 
 #[derive(Subcommand)]
@@ -207,19 +205,4 @@ pub enum Shell {
         )
     )]
     Zsh,
-}
-
-// Keep older scripts working without duplicating subcommand definitions.
-pub fn normalize(mut args: Vec<OsString>) -> Vec<OsString> {
-    let topic = usize::from(args.first().is_some_and(|s| s == "help"));
-    match args.get(topic).and_then(|arg| arg.to_str()) {
-        Some("login" | "logout" | "list" | "switch" | "current") => {
-            args.insert(topic, "auth".into());
-        }
-        Some("config") if args.len() == 1 => args.push("paths".into()),
-        Some("auth" | "shell") if args.len() == 1 => args.push("--help".into()),
-        None if args.is_empty() => args.push("--help".into()),
-        _ => {}
-    }
-    args
 }

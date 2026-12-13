@@ -1,6 +1,6 @@
 # Account storage
 
-Run `halte config paths` to locate the [platform directories](development.md#platform-directories) on your machine.
+Run `halte config` to locate the [platform directories](development.md#platform-directories) on your machine.
 
 ## Profile layout
 
@@ -16,7 +16,7 @@ Halte rejects a second active profile with the same provider and email. Older pr
 
 ## Account selection
 
-The state file `active/<provider>` contains the selected profile ID or `--native`. Each integrated shell reads the selection on the next launch. Running clients keep their original profile.
+The state file `active/<provider>` contains the selected profile ID or `--native`. A shell pin in `HALTE_CODEX_PROFILE` or `HALTE_CLAUDE_PROFILE` takes precedence on the next launch. It contains an active profile ID or `--native`. Running clients keep their original profile.
 
 Halte serializes updates with a per-provider lock. It writes the new selection to a temporary file in the same directory, syncs the file and renames it into place.
 
@@ -28,9 +28,9 @@ Codex stores credentials in the profile directory. Claude Code can also use macO
 
 ## Workspace sharing
 
-On Unix, sharing links an allowlist in each profile's data directory to the default home. Existing local entries move beside data under isolated-* names. Turning sharing off restores those entries. New profiles join on their first managed launch. Shared files survive profile removal. This does not merge private transcripts.
+On Unix, sharing is enabled unless `active/<provider>.shared` contains `off`. It links an allowlist in each profile's data directory to the default home. Existing local entries move beside data under isolated-* names. Turning sharing off restores those entries. New profiles join on their first managed launch. Shared files survive profile removal. This does not merge private transcripts.
 
-- Codex shares sessions, archived sessions, history and session index, skills, plugins, rules and an existing config.toml. Managed launches point CODEX_SQLITE_HOME to ~/.codex. The CLI credential store stays in file mode for managed profiles.
-- Claude shares projects, file history, history.jsonl, skills, plugins, commands, agents and an existing settings.json. Account metadata, credentials and user MCP servers kept in ~/.claude.json remain separate. Project MCP settings remain in the project.
+- Codex shares sessions, archived sessions, history and session index, skills, plugins, rules and existing config.toml and AGENTS.md. Managed launches point CODEX_SQLITE_HOME to ~/.codex. The CLI credential store stays in file mode for managed profiles.
+- Claude shares projects, file history, history.jsonl, skills, plugins, commands, agents, plans, output styles and existing settings.json and CLAUDE.md. Account metadata, credentials and user MCP servers kept in ~/.claude.json remain separate. Project MCP settings remain in the project.
 
 Shared configuration can affect routing, hooks and MCP commands for all linked accounts. An application replacing a symlink with a new file can break sharing. Halte refuses to overwrite an existing backup. Close clients and inspect the reported path before retrying.
