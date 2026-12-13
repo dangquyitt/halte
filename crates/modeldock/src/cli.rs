@@ -57,6 +57,20 @@ pub enum Auth {
         )
     )]
     Login { provider: Provider },
+    /// Sign out the specified profile or the selected one. Keep session files.
+    #[command(
+        after_help = concat!(
+            "If you sign out the default, the first remaining profile becomes active.\n\n",
+            "Examples:\n",
+            "  modeldock auth logout codex\n",
+            "  modeldock auth logout claude me@example.com",
+        )
+    )]
+    Logout {
+        provider: Provider,
+        #[arg(value_name = "EMAIL_OR_ID")]
+        selector: Option<String>,
+    },
     /// List profiles as tab-separated provider, email and default status
     #[command(
         after_help = concat!(
@@ -68,6 +82,9 @@ pub enum Auth {
     )]
     List {
         provider: Option<Provider>,
+        /// List only profiles retained after logout
+        #[arg(long)]
+        signed_out: bool,
         /// Append the profile ID to each TSV row
         #[arg(long)]
         ids: bool,
@@ -132,7 +149,7 @@ pub enum Config {
 pub fn normalize(mut args: Vec<OsString>) -> Vec<OsString> {
     let topic = usize::from(args.first().is_some_and(|s| s == "help"));
     match args.get(topic).and_then(|arg| arg.to_str()) {
-        Some("login" | "list" | "switch" | "current") => {
+        Some("login" | "logout" | "list" | "switch" | "current") => {
             args.insert(topic, "auth".into());
         }
         Some("config") if args.len() == 1 => args.push("paths".into()),
