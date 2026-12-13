@@ -38,7 +38,7 @@ personal@example.com
 
 - [Rust and Cargo](https://rustup.rs/) 1.89 or newer
 - [Codex CLI](https://github.com/openai/codex) or [Claude Code](https://code.claude.com/docs/en/overview) on your PATH
-- zsh for switching through the original CLI commands
+- zsh integration or [PATH launchers](docs/cli.md#launch-without-zsh) for switching through the original CLI commands
 
 ### Installation
 
@@ -82,7 +82,7 @@ See the [CLI reference](docs/cli.md) for completion scripts, exit behavior and [
 
 ## How it works
 
-ModelDock sets `CODEX_HOME` or `CLAUDE_CONFIG_DIR` for the launched process. Each profile has its own settings and session history. Shells without the integration, absolute executable paths and IDE launches can bypass the selection. Run `command codex` or `command claude` to bypass it once.
+ModelDock sets `CODEX_HOME` or `CLAUDE_CONFIG_DIR` for the launched process. By default each profile has its own settings and session history. On Unix, opt into [shared history and quota checks](docs/cli.md#shared-history) per provider. Shells without the integration, absolute executable paths and IDE launches can bypass the selection. Use the absolute path of the original executable to bypass both zsh functions and PATH launchers.
 
 **Treat profile directories as sensitive.** Codex stores credentials in files. Claude Code can use macOS Keychain. Keep profile directories, session logs and raw authentication output out of issues and commits. See [storage design](docs/storage.md) and [platform paths](docs/development.md#platform-directories).
 

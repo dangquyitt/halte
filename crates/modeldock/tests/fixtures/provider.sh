@@ -3,6 +3,7 @@ set -eu
 test -z "${OPENAI_API_KEY:-}${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}"
 dir=${CODEX_HOME:-${CLAUDE_CONFIG_DIR:-}}
 case "$dir" in "$HOME"/*/data) ;; *) exit 9;; esac
+if [ "${1:-}" = "-c" ]; then shift 2; fi
 case "$*" in
   login|"auth login --claudeai")
     test "$EMAIL" != cancel || exit 3
@@ -17,7 +18,13 @@ case "$*" in
       echo '{"id":2,"result":{"account":null}}'
       exit 0
     fi
-    printf '{"id":2,"result":{"account":{"type":"chatgpt","email":"%s","planType":"plus"}}}\n' "$(cat "$dir/email")" ;;
+    printf '{"id":2,"result":{"account":{"type":"chatgpt","email":"%s","planType":"plus"}}}\n' "$(cat "$dir/email")"
+    if read -r more; then
+      case "$more" in *account/rateLimits/read*) ;; *) exit 2;; esac
+      used=20
+      if [ "$(cat "$dir/email")" = a@example.com ]; then used=100; fi
+      printf '{"id":3,"result":{"rateLimits":{"primary":{"usedPercent":%s}}}}\n' "$used"
+    fi ;;
   "auth status --json")
     case "$EMAIL" in
       expired) echo '{"loggedIn":false}'; exit 1;;
@@ -30,6 +37,10 @@ case "$*" in
     case "$0:$*" in */codex:logout|*/claude:"auth logout") ;; *) exit 7;; esac
     printf '%s' "$dir" > "$HOME/logout-path"
     mv "$dir/email" "$dir/session" ;;
+  config) cat "$dir/config.toml";;
+  "resume --last") cat "$dir/sessions/chat" "$dir/email";;
+  "--continue") cat "$dir/projects/chat" "$dir/email";;
+  "report "*) printf '{"rate_limits":{"five_hour":{"used_percentage":%s}}}' "$2" | modeldock quota claude --record;;
   "") cat "$dir/email";;
   *) exit 8;;
 esac

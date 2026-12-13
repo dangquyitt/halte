@@ -1,4 +1,4 @@
 //! Authentication and process handling for the installed provider CLIs.
 mod claude;
-mod codex;
+pub(crate) mod codex;
 mod process;

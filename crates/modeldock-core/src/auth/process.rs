@@ -6,9 +6,38 @@ use std::path::Path;
 use std::process::Command;
 
 impl Provider {
-    pub(super) fn command(self, data: Option<&Path>) -> Command {
-        let mut command = Command::new(self.as_str());
-        let Some(data) = data else { return command };
+    /// Find the installed provider behind any ModelDock symlink on PATH.
+    pub fn executable(self) -> io::Result<std::path::PathBuf> {
+        let exe = std::env::current_exe()?.canonicalize()?;
+        let path = std::env::var_os("PATH").ok_or_else(|| io::Error::other("missing PATH"))?;
+        for dir in std::env::split_paths(&path) {
+            let candidate = dir.join(self.as_str());
+            let Ok(meta) = candidate.metadata() else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if meta.permissions().mode() & 0o111 == 0 {
+                    continue;
+                }
+            }
+            if candidate.canonicalize()? != exe {
+                return std::path::absolute(candidate);
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("no original {self} executable on PATH"),
+        ))
+    }
+
+    pub(super) fn command(self, data: Option<&Path>) -> io::Result<Command> {
+        let mut command = Command::new(self.executable()?);
+        let Some(data) = data else { return Ok(command) };
         // Do not let credentials or routing options from the parent override this profile.
         for key in [
             "OPENAI_API_KEY",
@@ -31,13 +60,17 @@ impl Provider {
             Provider::Claude => "CLAUDE_CONFIG_DIR",
         };
         command.env(key, data);
-        command
+        // Keep authentication in the managed home even if the shared config selects a keyring.
+        if self == Provider::Codex && data.join("config.toml").is_symlink() {
+            command.args(["-c", r#"cli_auth_credentials_store="file""#]);
+        }
+        Ok(command)
     }
 
     // Authentication inherits the terminal. Only the identity query is captured.
     pub(super) fn authenticate(self, data: &Path, action: &str, args: &[&str]) -> io::Result<()> {
         let status = self
-            .command(Some(data))
+            .command(Some(data))?
             .current_dir(data)
             .args(args)
             .status()
@@ -83,7 +116,19 @@ impl Provider {
     }
 
     pub(crate) fn launch(self, data: Option<&Path>, args: &[OsString]) -> io::Result<()> {
-        let mut cmd = self.command(data);
+        let mut cmd = self.command(data)?;
+        if let Some(data) = data {
+            cmd.env("MODELDOCK_PROFILE_DIR", data);
+            if self == Provider::Codex && data.join("sessions").is_symlink() {
+                cmd.env(
+                    "CODEX_SQLITE_HOME",
+                    data.join("sessions")
+                        .read_link()?
+                        .parent()
+                        .ok_or_else(|| io::Error::other("invalid shared path"))?,
+                );
+            }
+        }
         cmd.args(args);
         #[cfg(unix)]
         {

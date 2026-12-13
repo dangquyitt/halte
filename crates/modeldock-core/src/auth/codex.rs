@@ -41,7 +41,7 @@ fn read_response(
     ))
 }
 
-fn exchange(mut input: impl Write, output: impl io::Read) -> io::Result<Value> {
+fn exchange(mut input: impl Write, output: impl io::Read, quota: bool) -> io::Result<Value> {
     let mut lines = BufReader::new(output).lines();
     let initialize = json!({
         "id": 1,
@@ -69,12 +69,24 @@ fn exchange(mut input: impl Write, output: impl io::Read) -> io::Result<Value> {
             "could not confirm the ChatGPT subscription login",
         ));
     }
+    if quota {
+        writeln!(
+            input,
+            "{}",
+            json!({"id":3,"method":"account/rateLimits/read","params":{}})
+        )?;
+        result["account"]["limits"] = read_response(&mut lines, 3)?["rateLimits"].take();
+    }
     Ok(result["account"].take())
 }
 
 pub(super) fn read_account(data: &Path) -> io::Result<Option<Value>> {
+    query(data, false)
+}
+
+pub(crate) fn query(data: &Path, quota: bool) -> io::Result<Option<Value>> {
     let mut child = Provider::Codex
-        .command(Some(data))
+        .command(Some(data))?
         .current_dir(data)
         .arg("app-server")
         .stdin(Stdio::piped())
@@ -91,7 +103,7 @@ pub(super) fn read_account(data: &Path) -> io::Result<Option<Value>> {
     let output = child.stdout.take().expect("piped stdout");
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
-        let result = exchange(input, output).map_err(|error| {
+        let result = exchange(input, output, quota).map_err(|error| {
             // Broken stdout is normal in a Unix pipeline. A closed RPC pipe is a failure.
             if error.kind() == io::ErrorKind::BrokenPipe {
                 io::Error::other("Codex closed the account query pipe")
@@ -120,7 +132,7 @@ mod tests {
 {"id":2,"result":{"account":{"type":"chatgpt","email":"user@example.com"}}}
 "#;
         let mut input = Vec::new();
-        let account = exchange(&mut input, replies.as_slice()).unwrap();
+        let account = exchange(&mut input, replies.as_slice(), false).unwrap();
         assert_eq!(account["email"], "user@example.com");
         let requests: Vec<Value> = input
             .lines()
@@ -137,7 +149,7 @@ mod tests {
         let replies = br#"{"id":1,"result":{}}
 {"id":2,"error":{"message":"private provider data"}}
 "#;
-        let err = exchange(io::sink(), replies.as_slice()).unwrap_err();
+        let err = exchange(io::sink(), replies.as_slice(), false).unwrap_err();
         assert_eq!(err.to_string(), "could not read the Codex account");
     }
 }

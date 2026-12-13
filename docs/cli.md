@@ -18,10 +18,61 @@
 | `modeldock completion <shell>` | Generate a shell completion script |
 | `modeldock config paths [--json]` | Print resolved storage directories |
 | `modeldock shell zsh` | Print the shell integration |
-| `modeldock run <provider>` | Launch a managed profile directly |
+| `modeldock run <provider> [args...]` | Launch a managed profile directly and forward arguments |
+| `modeldock shims <directory>` | Create Unix launchers for both providers |
+| `modeldock share <provider> on/off` | Use the default local history and selected settings |
+| `modeldock quota <provider> [--json]` | Show the selected account's usage windows |
+| `modeldock auto <provider> on/off` | Check limits before launching a conversation |
 | `modeldock version` | Print the application version |
 
 Use `modeldock auth --help` to browse account commands. For compatibility, the original top-level `login`, `logout`, `list`, `current`, and `switch` commands still work. Bare `modeldock config` still prints paths.
+
+## Launch without zsh
+
+Use `modeldock run codex resume --last` or `modeldock run claude --continue` with a managed account. To use the usual commands in any Unix shell, install launchers once and prepend the directory to PATH. For example, in a POSIX shell run
+
+```sh
+modeldock shims "$HOME/.local/share/modeldock/bin"
+export PATH="$HOME/.local/share/modeldock/bin:$PATH"
+modeldock doctor
+```
+
+Keep the original programs later on PATH. The launchers are symlinks to the current ModelDock binary. Remove those two symlinks to uninstall. Absolute paths and IDEs that use a different PATH can bypass ModelDock.
+
+## Shared history
+
+Close running clients before toggling sharing. Enable it **before** starting the conversation you want to continue. In the same project, with two signed-in profiles, try
+
+```sh
+modeldock share codex on
+modeldock switch codex personal@example.com
+modeldock run codex
+modeldock switch codex work@example.com
+modeldock run codex resume --last
+```
+
+For Claude use `modeldock share claude on` and `modeldock run claude --continue`. Switching affects future launches. A provider can still restrict access to an existing conversation or its remote resources.
+
+Sharing is off by default. All managed profiles for that provider can see the shared local files, including transcripts from the default home. Existing private histories stay separate. Use `modeldock share codex off` or `modeldock share claude off` to restore them. Deleting a profile deletes its private backups. See [storage details](storage.md#workspace-sharing).
+
+## Usage and automatic selection
+
+```sh
+modeldock quota codex --json
+modeldock auto codex on
+modeldock run codex resume --last
+modeldock auto codex off
+```
+
+Codex queries the app server for current rate limits. Claude Code supplies usage through its [status line](https://code.claude.com/docs/en/statusline). In a managed session, feed the status line JSON to `modeldock quota claude --record`. For example, if you have no custom status line, merge this field into Claude settings with ModelDock on PATH.
+
+```json
+{"statusLine":{"type":"command","command":"modeldock quota claude --record && modeldock quota claude"}}
+```
+
+If you already have a status line script, pass a copy of its stdin to the recorder and keep your existing display. Each Claude account needs its own recent reading. Only usage windows and observation time are stored. Reports older than 15 minutes or past reset are ignored. Use `modeldock quota claude` to inspect the selection and `modeldock auto claude on` to opt in.
+
+Auto mode checks a bare launch, Codex resume/exec/fork, and Claude continue/resume/print when the operation is the first argument. At 100% usage it checks other active profiles in email order and persists the first matching identity with available quota in every reported window. Missing evidence leaves the current selection in place. This can change which account processes the conversation. No running process is interrupted or retried. Reset times are Unix seconds.
 
 ## Use the installed CLIs from zsh
 
