@@ -16,23 +16,17 @@
   <a href="#development">Development</a>
 </p>
 
+<p align="center">
+  <img alt="The halte interactive screen with Codex and Claude Code accounts side by side, the one in use for each provider and its quota" src="docs/images/halte-tui.png" width="880">
+</p>
+
 ## About the project
 
 Halte keeps your work and personal logins separate. Sign in once per account, choose a profile, then run the same `codex` or `claude` command you use today. Each provider has its own selection.
 
-```console
-$ halte current codex
-personal@example.com
-$ halte use codex --global work@example.com
-$ halte current codex
-work@example.com
-$ halte current
-codex
-├── ○ personal@example.com
-└── ● work@example.com  global
-claude
-└── ● personal@example.com  global
-```
+<p align="center">
+  <img alt="Terminal session: halte current codex prints alex@example.com, halte use codex --global switches to sam@example.com, halte current shows each provider's accounts as a tree with the one in use marked, and halte quota draws usage bars with reset times" src="docs/images/halte-cli.png" width="640">
+</p>
 
 **Switches apply to the next launch** in integrated terminals that follow the default. Use [`halte use`](docs/cli.md#per-terminal-accounts) to pin a different account in one terminal. Running sessions keep their original account. Halte is under active development with macOS and zsh as the primary environment.
 
