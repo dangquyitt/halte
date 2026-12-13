@@ -71,6 +71,8 @@ test "$(EMAIL=mismatch claude --continue)" = "prior chat:a@example.com"
 test "$(claude --continue)" = "prior chat:b@example.com"
 halte use codex --global a@example.com
 halte quota codex --json | grep -q '"used":100'
+data=$(halte config | awk -F '\t' '$1=="data" {print $2}')
+find "$data/accounts/codex" -name quota.json | grep -q .
 halte auto codex on
 (
     eval "$(halte use codex a@example.com)"

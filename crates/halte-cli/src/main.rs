@@ -3,7 +3,11 @@
 mod cli;
 mod commands;
 mod diagnostics;
+mod interactive;
+mod look;
 mod output;
+mod pin;
+mod pretty;
 mod prompt;
 
 use clap::{CommandFactory, Parser};
@@ -57,35 +61,23 @@ fn main() -> ExitCode {
         }
         error.exit()
     });
+    if let Some(screen) = interactive::screen_for(cli.command.as_ref()) {
+        if io::stdin().is_terminal() && io::stderr().is_terminal() {
+            return finish(interactive::run(screen, &mut io::stdout().lock()));
+        }
+        if cli.command.is_none() {
+            return finish(Cli::command().print_help());
+        }
+        Cli::command()
+            .error(
+                clap::error::ErrorKind::MissingRequiredArgument,
+                interactive::usage(screen),
+            )
+            .exit();
+    }
     let Some(command) = cli.command else {
         return finish(Cli::command().print_help());
     };
-    if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
-        use cli::Command;
-        let usage = match &command {
-            Command::Use { provider: None, .. }
-            | Command::Auth(cli::Auth::Login { provider: None }) => {
-                Some("specify a provider (codex or claude) outside a terminal")
-            }
-            Command::Use {
-                selector: None,
-                native: false,
-                reset: false,
-                global,
-                ..
-            } => Some(if *global {
-                "provide an email, a profile ID or --native outside a terminal"
-            } else {
-                "provide an email, a profile ID, --native or --reset outside a terminal"
-            }),
-            _ => None,
-        };
-        if let Some(message) = usage {
-            Cli::command()
-                .error(clap::error::ErrorKind::MissingRequiredArgument, message)
-                .exit();
-        }
-    }
     finish(commands::execute(command, &mut io::stdout().lock()))
 }
 

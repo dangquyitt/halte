@@ -43,6 +43,10 @@ echo
 set -eu
 eval "$(halte shell zsh)"
 [[ "$(codex)" == native ]]
+[[ "$(halte current)" == $'codex\tnative\nclaude\tnative' ]]
+if halte use 2>/dev/null; then exit 30; fi
+halte auth logout 2>&1 | grep -q "halte auth logout codex"
+if halte run </dev/null 2>/dev/null; then exit 31; fi
 [[ "$HALTE_ZSH_CODEX" == 1 && "$HALTE_ZSH_CLAUDE" == 1 ]]
 halte doctor | grep -q 'integration marker present'
 data=$(halte config | awk -F '\t' '$1=="data" {print $2}')
@@ -61,6 +65,8 @@ halte use codex one@example.com
 [[ "$(halte current codex)" == one@example.com ]]
 [[ "$(codex)" == codex/one@example.com ]]
 [[ "$(env -u HALTE_CODEX_PROFILE halte current codex)" == two@example.com ]]
+[[ "$(halte current)" == $'codex\tone@example.com\nclaude\tone@example.com' ]]
+[[ "$(env -u HALTE_CODEX_PROFILE halte current)" == $'codex\ttwo@example.com\nclaude\tone@example.com' ]]
 if halte use codex missing@example.com; then exit 16; fi
 [[ "$(codex)" == codex/one@example.com ]]
 halte use claude --native

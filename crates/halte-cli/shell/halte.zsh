@@ -21,16 +21,16 @@ fi
 # Only the parent shell can change its own selection.
 if (( ! $+aliases[halte] && ! $+functions[halte] )); then
     function halte {
-        if [[ ${1-} != use ]]; then
-            command halte "$@"
-            return $?
-        fi
-        local selection
-        selection=$(command halte "$@") || return $?
-        case "$selection" in
-            '') return 0 ;;
-            'export HALTE_'*|'unset HALTE_'*) eval "$selection" ;;
-            *) print -r -- "$selection" ;;
-        esac
+        local exports line code
+        exports=$(command mktemp "${TMPDIR:-/tmp}/halte.XXXXXX") || return
+        HALTE_EXPORT_FILE=$exports command halte "$@"
+        code=$?
+        while IFS= read -r line; do
+            case "$line" in
+                'export HALTE_'*|'unset HALTE_'*) eval "$line" ;;
+            esac
+        done < "$exports"
+        command rm -f -- "$exports"
+        return $code
     }
 fi

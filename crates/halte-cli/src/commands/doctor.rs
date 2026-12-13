@@ -1,10 +1,14 @@
 //! Read-only environment checks. Never run arbitrary executables found on PATH.
+use crate::look::Look;
+use crate::pretty::{self, Level};
 use halte_core::accounts::Accounts;
 use halte_core::paths::AppPaths;
 use halte_core::provider::Provider;
 use std::env;
 use std::io::{self, Write};
 use std::path::Path;
+
+type Check = (Level, String, String);
 
 fn executable(path: &Path) -> bool {
     let Ok(metadata) = path.metadata() else {
@@ -22,17 +26,21 @@ fn executable(path: &Path) -> bool {
     true
 }
 
-fn check_path(name: &str, out: &mut impl Write) -> io::Result<bool> {
+fn check_path(name: &str, checks: &mut Vec<Check>) -> bool {
     let path = env::var_os("PATH").unwrap_or_default();
     let found = env::split_paths(&path)
         .map(|dir| dir.join(name))
         .find(|candidate| executable(candidate));
     if let Some(path) = found {
-        writeln!(out, "ok\t{name}\t{}", path.display())?;
-        Ok(true)
+        checks.push((Level::Ok, name.to_owned(), path.display().to_string()));
+        true
     } else {
-        writeln!(out, "error\t{name}\texecutable missing from PATH")?;
-        Ok(false)
+        checks.push((
+            Level::Error,
+            name.to_owned(),
+            "executable missing from PATH".to_owned(),
+        ));
+        false
     }
 }
 
@@ -53,9 +61,11 @@ fn storage_ready(path: &Path) -> io::Result<()> {
 pub(super) fn execute(
     filter: Option<Provider>,
     paths: &AppPaths,
+    look: Look,
     out: &mut impl Write,
 ) -> io::Result<()> {
-    let mut ok = check_path("halte", out)?;
+    let mut checks = Vec::new();
+    let mut ok = check_path("halte", &mut checks);
     for path in [
         paths.accounts(),
         paths.active(),
@@ -63,10 +73,14 @@ pub(super) fn execute(
         paths.cache.clone(),
     ] {
         match storage_ready(&path) {
-            Ok(()) => writeln!(out, "ok\tstorage\t{}", path.display())?,
+            Ok(()) => checks.push((Level::Ok, "storage".to_owned(), path.display().to_string())),
             Err(err) => {
                 ok = false;
-                writeln!(out, "error\tstorage\t{} ({err})", path.display())?;
+                checks.push((
+                    Level::Error,
+                    "storage".to_owned(),
+                    format!("{} ({err})", path.display()),
+                ));
             }
         }
     }
@@ -74,7 +88,7 @@ pub(super) fn execute(
         if filter.is_some_and(|selected| selected != provider) {
             continue;
         }
-        ok &= check_path(provider.as_str(), out)?;
+        ok &= check_path(provider.as_str(), &mut checks);
         let marker = format!("HALTE_ZSH_{}", provider.as_str().to_ascii_uppercase());
         let shim = env::split_paths(&env::var_os("PATH").unwrap_or_default())
             .map(|dir| dir.join(provider.as_str()))
@@ -86,27 +100,56 @@ pub(super) fn execute(
             });
         if shim {
             match provider.executable() {
-                Ok(original) => writeln!(out, "ok\t{provider} shim\t{}", original.display())?,
+                Ok(original) => checks.push((
+                    Level::Ok,
+                    format!("{provider} shim"),
+                    original.display().to_string(),
+                )),
                 Err(e) => {
                     ok = false;
-                    writeln!(out, "error\t{provider} shim\t{e}")?;
+                    checks.push((Level::Error, format!("{provider} shim"), e.to_string()));
                 }
             }
         } else if env::var(marker).as_deref() == Ok("1") {
-            writeln!(out, "ok\t{provider} zsh\tintegration marker present")?;
+            checks.push((
+                Level::Ok,
+                format!("{provider} zsh"),
+                "integration marker present".to_owned(),
+            ));
         } else {
-            writeln!(
-                out,
-                "warn\t{provider} zsh\trun eval \"$(halte shell zsh)\" in zsh"
-            )?;
+            checks.push((
+                Level::Warn,
+                format!("{provider} zsh"),
+                "run eval \"$(halte shell zsh)\" in zsh".to_owned(),
+            ));
         }
         let accounts = Accounts::new(paths, provider);
         match accounts.check_storage() {
-            Ok(()) => writeln!(out, "ok\t{provider} profiles\tlocal data readable")?,
+            Ok(()) => checks.push((
+                Level::Ok,
+                format!("{provider} profiles"),
+                "local data readable".to_owned(),
+            )),
             Err(err) => {
                 ok = false;
-                writeln!(out, "error\t{provider} profiles\t{err}")?;
+                checks.push((
+                    Level::Error,
+                    format!("{provider} profiles"),
+                    err.to_string(),
+                ));
             }
+        }
+    }
+    if look.pretty {
+        pretty::checks(out, look, &checks)?;
+    } else {
+        for (level, name, detail) in &checks {
+            let level = match level {
+                Level::Ok => "ok",
+                Level::Warn => "warn",
+                Level::Error => "error",
+            };
+            writeln!(out, "{level}\t{name}\t{detail}")?;
         }
     }
     if !ok {

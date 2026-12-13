@@ -1,21 +1,30 @@
 //! Translate account commands into library operations and terminal output.
 
+use super::{providers, required};
 use crate::cli::Auth;
 use crate::diagnostics;
+use crate::look::Look;
 use crate::output::{self, ListFormat};
+use crate::pretty::{self, Health, TreeRow};
 use crate::prompt;
-use halte_core::accounts::{Accounts, ProfileState};
+use halte_core::accounts::{Accounts, LoginStatus, ProfileState};
 use halte_core::paths::AppPaths;
 use halte_core::provider::Provider;
 use std::io::{self, Write};
 
-pub(super) fn execute(command: Auth, paths: &AppPaths, out: &mut impl Write) -> io::Result<()> {
+pub(super) fn execute(
+    command: Auth,
+    paths: &AppPaths,
+    look: Look,
+    out: &mut impl Write,
+) -> io::Result<()> {
     let accounts = |provider| Accounts::new(paths, provider);
     match command {
         Auth::Login { provider } => {
-            let Some(provider) = prompt::provider(provider)? else {
-                return Ok(());
-            };
+            let provider = required(
+                provider,
+                "specify a provider, e.g. 'halte auth login codex'",
+            )?;
             paths.ensure_directories()?;
             let profile = accounts(provider).login()?;
             output::profiles(out, &[(provider, profile)], ListFormat::TsvWithIds)
@@ -26,6 +35,9 @@ pub(super) fn execute(command: Auth, paths: &AppPaths, out: &mut impl Write) -> 
             signed_out,
             yes,
         } => {
+            let usage = "specify a provider and an email or ID, e.g. 'halte auth remove codex me@example.com'";
+            let provider = required(provider, usage)?;
+            let selector = required(selector, usage)?;
             paths.ensure_directories()?;
             let state = if signed_out {
                 ProfileState::SignedOut
@@ -45,6 +57,10 @@ pub(super) fn execute(command: Auth, paths: &AppPaths, out: &mut impl Write) -> 
             Ok(())
         }
         Auth::Logout { provider, selector } => {
+            let provider = required(
+                provider,
+                "specify a provider, e.g. 'halte auth logout codex'",
+            )?;
             let replacement = accounts(provider).logout_with_replacement(selector.as_deref())?;
             if replacement.is_some() {
                 diagnostics::default_changed(provider);
@@ -58,7 +74,7 @@ pub(super) fn execute(command: Auth, paths: &AppPaths, out: &mut impl Write) -> 
             json,
         } => {
             let mut rows = Vec::new();
-            for &provider in providers(&provider) {
+            for provider in providers(provider) {
                 let accounts = accounts(provider);
                 let profiles = if signed_out {
                     accounts.signed_out()?
@@ -68,6 +84,9 @@ pub(super) fn execute(command: Auth, paths: &AppPaths, out: &mut impl Write) -> 
                 for profile in profiles {
                     rows.push((provider, profile));
                 }
+            }
+            if look.pretty && !json {
+                return list_tree(out, look, providers(provider), &rows, ids, signed_out);
             }
             let format = match (json, ids) {
                 (true, _) => ListFormat::Json,
@@ -82,14 +101,17 @@ pub(super) fn execute(command: Auth, paths: &AppPaths, out: &mut impl Write) -> 
             local,
         } => {
             if !local {
-                let checks = providers(&provider)
-                    .iter()
-                    .map(|&provider| (provider, accounts(provider).status()))
+                let checks = providers(provider)
+                    .into_iter()
+                    .map(|provider| (provider, accounts(provider).status()))
                     .collect::<Vec<_>>();
+                if look.pretty && !json {
+                    return status_table(out, look, checks);
+                }
                 return output::live_status(out, checks, json);
             }
             let mut rows = Vec::new();
-            for &provider in providers(&provider) {
+            for provider in providers(provider) {
                 rows.push((provider, accounts(provider).current()?));
             }
             output::status(out, &rows, json)
@@ -97,9 +119,71 @@ pub(super) fn execute(command: Auth, paths: &AppPaths, out: &mut impl Write) -> 
     }
 }
 
-fn providers(filter: &Option<Provider>) -> &[Provider] {
-    match filter {
-        Some(provider) => std::slice::from_ref(provider),
-        None => &Provider::ALL,
+fn list_tree(
+    out: &mut impl Write,
+    look: Look,
+    shown: Vec<Provider>,
+    rows: &[(Provider, halte_core::Profile)],
+    ids: bool,
+    signed_out: bool,
+) -> io::Result<()> {
+    for provider in shown {
+        let profiles: Vec<_> = rows.iter().filter(|(p, _)| *p == provider).collect();
+        let note = match (profiles.len(), signed_out) {
+            (0, true) => "no signed-out profiles".to_owned(),
+            (0, false) => format!("no accounts · run 'halte auth login {provider}'"),
+            (1, _) => "1 account".to_owned(),
+            (n, _) => format!("{n} accounts"),
+        };
+        pretty::heading(out, look, provider, &note)?;
+        let tree: Vec<TreeRow> = profiles
+            .iter()
+            .map(|(_, p)| TreeRow {
+                label: p.email.clone(),
+                selected: p.is_default && !signed_out,
+                tags: if p.is_default && !signed_out {
+                    vec!["global"]
+                } else {
+                    vec![]
+                },
+                detail: ids.then(|| p.id.clone()),
+            })
+            .collect();
+        pretty::tree(out, look, &tree)?;
     }
+    Ok(())
+}
+
+fn status_table(
+    out: &mut impl Write,
+    look: Look,
+    checks: Vec<output::StatusCheck>,
+) -> io::Result<()> {
+    let mut failed = false;
+    let rows: Vec<_> = checks
+        .into_iter()
+        .map(|(provider, result)| match result {
+            Ok(None) => (provider, "-".to_owned(), Health::Native),
+            Ok(Some((profile, status))) => {
+                let health = match status {
+                    LoginStatus::SignedIn => Health::SignedIn,
+                    LoginStatus::SignedOut => Health::SignedOut,
+                    LoginStatus::Mismatch => Health::Mismatch,
+                };
+                failed |= !matches!(health, Health::SignedIn);
+                (provider, profile.email, health)
+            }
+            Err(error) => {
+                failed = true;
+                (provider, error.to_string(), Health::Unavailable)
+            }
+        })
+        .collect();
+    pretty::status(out, look, &rows)?;
+    if failed {
+        return Err(io::Error::other(
+            "check the affected profiles with 'halte auth list --ids'",
+        ));
+    }
+    Ok(())
 }

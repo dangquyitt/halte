@@ -54,6 +54,23 @@ fn isolated_subscription_logins() {
         run(&["auth", "list"], "", true),
         "codex\ta@example.com\ttrue\ncodex\tb@example.com\tfalse\nclaude\ta@example.com\ttrue\n"
     );
+    fs::write(root.join("native-email"), "System@example.com").unwrap();
+    for provider in ["codex", "claude"] {
+        let rejected = Command::new(env!("CARGO_BIN_EXE_halte"))
+            .env_clear()
+            .env("HOME", &root)
+            .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+            .env("EMAIL", "system@example.com")
+            .args(["auth", "login", provider])
+            .output()
+            .unwrap();
+        assert!(!rejected.status.success());
+        let stderr = String::from_utf8_lossy(&rejected.stderr);
+        assert!(stderr.contains("already the system login"), "{stderr}");
+        assert!(stderr.contains("--native"), "{stderr}");
+    }
+    fs::remove_file(root.join("native-email")).unwrap();
+    assert_eq!(run(&["auth", "list"], "", true).lines().count(), 3);
     run(&["use", "--global", "codex", "b@example.com"], "", true);
     run(&["use", "--global", "codex", "missing"], "", false);
     assert_eq!(run(&["run", "codex"], "", true), "b@example.com");
