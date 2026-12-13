@@ -46,9 +46,14 @@ fn isolated_subscription_logins() {
         run(&["auth", "list"], "", true),
         "codex\ta@example.com\ttrue\ncodex\tb@example.com\tfalse\nclaude\ta@example.com\ttrue\n"
     );
+    run(&["auth", "switch", "codex", "b@example.com"], "", true);
+    run(&["auth", "switch", "codex", "missing"], "", false);
+    assert_eq!(run(&["run", "codex"], "", true), "b@example.com");
+    assert_eq!(run(&["run", "claude"], "", true), "a@example.com");
     let list: serde_json::Value =
         serde_json::from_str(&run(&["auth", "list", "codex", "--json"], "", true)).unwrap();
     assert_eq!(list.as_array().unwrap().len(), 2);
+    assert_eq!(list[1]["is_default"], true);
     let paths: serde_json::Value =
         serde_json::from_str(&run(&["config", "paths", "--json"], "", true)).unwrap();
     let accounts = std::path::Path::new(paths["data"].as_str().unwrap()).join("accounts");
@@ -62,5 +67,17 @@ fn isolated_subscription_logins() {
         assert_eq!(fs::read_dir(&dir).unwrap().count(), count);
     }
     assert_eq!(run(&["auth", "list", "--json"], "", true), before);
+
+    // Profiles created by older versions can still share an email.
+    let id = "0123456789abcdef0123456789abcdef";
+    let legacy = accounts.join("codex").join(id);
+    fs::create_dir_all(legacy.join("data")).unwrap();
+    fs::write(legacy.join("data/email"), "a@example.com").unwrap();
+    fs::write(legacy.join("account.json"), r#"{"email":"a@example.com"}"#).unwrap();
+    assert!(run(&["auth", "list", "codex", "--ids"], "", true).contains(id));
+    run(&["auth", "switch", "codex", "a@example.com"], "", false);
+    assert_eq!(run(&["run", "codex"], "", true), "b@example.com");
+    run(&["auth", "switch", "codex", id], "", true);
+    assert_eq!(run(&["run", "codex"], "", true), "a@example.com");
     fs::remove_dir_all(root).unwrap();
 }

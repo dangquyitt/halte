@@ -13,6 +13,7 @@ use std::ffi::OsString;
         "Examples:\n",
         "  modeldock auth login codex\n",
         "  modeldock config paths\n",
+        "  modeldock help auth switch",
     )
 )]
 pub struct Cli {
@@ -29,12 +30,16 @@ pub enum Command {
             "Providers: codex, claude\n\n",
             "Examples:\n",
             "  modeldock auth list --ids\n",
+            "  modeldock auth switch codex me@example.com",
         )
     )]
     Auth(Auth),
     /// Inspect local configuration
     #[command(subcommand, after_help = "Examples:\n  modeldock config paths")]
     Config(Config),
+    /// Launch the selected profile without shell integration
+    #[command(after_help = "Examples:\n  modeldock run codex\n  modeldock run claude")]
+    Run { provider: Provider },
     /// Print the ModelDock version
     Version,
 }
@@ -72,6 +77,25 @@ pub enum Auth {
     /// Print the selected email or 'native' for one provider
     #[command(after_help = "Examples:\n  modeldock auth current codex")]
     Current { provider: Provider },
+    /// Select an account for future launches in integrated shells
+    #[command(
+        after_help = concat!(
+            "Use the ID from 'modeldock auth list --ids' for ambiguous emails.\n",
+            "Omit the selector in a terminal to choose from a numbered list.\n",
+            "Existing sessions keep their original account.\n\n",
+            "Examples:\n",
+            "  modeldock auth switch codex me@example.com\n",
+            "  modeldock auth switch claude --native",
+        )
+    )]
+    Switch {
+        provider: Provider,
+        #[arg(value_name = "EMAIL_OR_ID")]
+        selector: Option<String>,
+        /// Return to the original provider configuration
+        #[arg(long, conflicts_with = "selector")]
+        native: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -89,7 +113,7 @@ pub enum Config {
 pub fn normalize(mut args: Vec<OsString>) -> Vec<OsString> {
     let topic = usize::from(args.first().is_some_and(|s| s == "help"));
     match args.get(topic).and_then(|arg| arg.to_str()) {
-        Some("login" | "list" | "current") => {
+        Some("login" | "list" | "switch" | "current") => {
             args.insert(topic, "auth".into());
         }
         Some("config") if args.len() == 1 => args.push("paths".into()),
