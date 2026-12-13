@@ -38,6 +38,9 @@ pub enum Command {
     /// Inspect local configuration
     #[command(subcommand, after_help = "Examples:\n  modeldock config paths")]
     Config(Config),
+    /// Integrate ModelDock into your shell
+    #[command(subcommand, after_help = "Examples:\n  modeldock shell zsh")]
+    Shell(Shell),
     /// Launch the selected profile without shell integration
     #[command(after_help = "Examples:\n  modeldock run codex\n  modeldock run claude")]
     Run { provider: Provider },
@@ -161,6 +164,19 @@ pub enum Config {
         #[arg(long)]
         json: bool,
     },
+}
+
+#[derive(Subcommand)]
+pub enum Shell {
+    /// Print the zsh functions for direct codex and claude launches
+    #[command(
+        after_help = concat!(
+            "Existing aliases and functions take precedence.\n\n",
+            "Examples:\n",
+            "  eval \"$(modeldock shell zsh)\"",
+        )
+    )]
+    Zsh,
 }
 
 // Keep older scripts working without duplicating subcommand definitions.

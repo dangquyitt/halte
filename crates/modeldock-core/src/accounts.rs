@@ -7,6 +7,7 @@ use crate::error::AccountError;
 use crate::paths::AppPaths;
 use crate::provider::Provider;
 use crate::store::{self, Store};
+use std::ffi::OsString;
 use std::io;
 
 /// Result of comparing the provider CLI identity with a stored profile.
@@ -171,6 +172,22 @@ impl Accounts {
         let profile = self.current()?.ok_or(AccountError::NoSelection)?;
         let data = self.store.data_dir(&profile)?;
         self.provider.launch(Some(&data), &[])
+    }
+
+    /// Forward arguments unchanged, including non-UTF-8 values.
+    ///
+    /// Native mode inherits the original environment. On Unix a successful
+    /// launch replaces the calling process.
+    ///
+    /// # Errors
+    ///
+    /// The selection is invalid, profile data is missing or the CLI cannot start.
+    pub fn dispatch(&self, args: &[OsString]) -> io::Result<()> {
+        let data = self
+            .current()?
+            .map(|profile| self.store.data_dir(&profile))
+            .transpose()?;
+        self.provider.launch(data.as_deref(), args)
     }
 
     /// Permanently delete a local profile, including its settings and history.
