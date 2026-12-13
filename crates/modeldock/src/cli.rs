@@ -12,6 +12,7 @@ use std::ffi::OsString;
     after_help = concat!(
         "Examples:\n",
         "  modeldock auth login codex\n",
+        "  modeldock auth status\n",
         "  modeldock config paths\n",
         "  modeldock help auth switch",
     )
@@ -77,6 +78,24 @@ pub enum Auth {
     /// Print the selected email or 'native' for one provider
     #[command(after_help = "Examples:\n  modeldock auth current codex")]
     Current { provider: Provider },
+    /// Check the selected managed identity through each provider CLI
+    #[command(
+        after_help = concat!(
+            "Native mode is skipped. Use --local for the original selection-only format.\n\n",
+            "Examples:\n",
+            "  modeldock auth status\n",
+            "  modeldock auth status claude --json",
+        )
+    )]
+    Status {
+        provider: Option<Provider>,
+        /// Show selections only, without starting provider processes
+        #[arg(long)]
+        local: bool,
+        /// Print a JSON array with null email and ID in native mode
+        #[arg(long)]
+        json: bool,
+    },
     /// Select an account for future launches in integrated shells
     #[command(
         after_help = concat!(
