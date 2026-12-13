@@ -1,4 +1,4 @@
-use crate::app::{App, Item, Level, Native, Quota, Section, SignInChoice, Usage};
+use crate::app::{App, Confirmation, Item, Level, Native, Quota, Section, SignInChoice, Usage};
 use halte_core::accounts::SignIn;
 use halte_core::provider::Provider;
 use ratatui::Frame;
@@ -118,26 +118,65 @@ pub fn logo() -> Vec<Line<'static>> {
         .collect()
 }
 
+pub fn too_small(area: Rect, app: &App) -> bool {
+    if area.width < 32 || area.height < 10 {
+        return true;
+    }
+    let email = match &app.confirm {
+        Some(Confirmation::SignOut(_, account) | Confirmation::SignOutNative(_, account, _)) => {
+            &account.email
+        }
+        Some(Confirmation::Remove(entry)) => match &entry.item {
+            Item::Active(account) | Item::Retained(account) => &account.email,
+            _ => return true,
+        },
+        None => return false,
+    };
+    let width = usize::from(area.width.min(66) - 4);
+    let extra = match &app.confirm {
+        Some(Confirmation::SignOutNative(_, _, Some(next))) => {
+            next.email.chars().count().div_ceil(width)
+        }
+        _ => 0,
+    };
+    email.chars().count().div_ceil(width) + 5 + extra > usize::from(area.height)
+}
+
 pub fn draw(frame: &mut Frame, app: &App) {
+    if too_small(frame.area(), app) {
+        frame.render_widget(Paragraph::new("Resize · Esc cancel · q quit"), frame.area());
+        return;
+    }
     let [area] = Layout::horizontal([Constraint::Max(MAX_WIDTH)])
         .flex(Flex::Center)
         .areas(frame.area());
-    let sections: Vec<&Section> = app.visible().collect();
+    let mut sections: Vec<&Section> = app.visible().collect();
     let columns = sections.len() > 1 && area.width >= COLUMNS_FROM;
-    let cards = card_heights(app, &sections, area.width, columns);
+    let mut cards = card_heights(app, &sections, area.width, columns);
+    let footer_lines = footer_lines(app, area.width);
+    let footer_height = footer_lines.len() as u16;
+    // Keep the focused list visible when stacked cards would clip the cursor.
+    if !columns
+        && sections.len() > 1
+        && cards.iter().sum::<u16>() + footer_height + 4 > area.height
+        && let Some(entry) = app.selected()
+    {
+        sections.retain(|s| s.provider == entry.provider);
+        cards = card_heights(app, &sections, area.width, false);
+    }
     let body_height = if columns {
         cards.iter().copied().max().unwrap_or(3)
     } else {
         cards.iter().sum::<u16>().max(3)
     };
-    let footer_lines = footer_lines(app, area.width);
-    let footer_height = footer_lines.len() as u16;
+    let gap = u16::from(area.height >= footer_height + 7);
+    let body_height = body_height.min(area.height.saturating_sub(footer_height + 3 + gap));
     let roomy = area.height >= LOGO_ROWS + body_height + footer_height + 6 && area.width >= 52;
     let [_, header, body, _, status, _, footer] = Layout::vertical([
         Constraint::Fill(1),
         Constraint::Length(if roomy { LOGO_ROWS + 1 } else { 2 }),
         Constraint::Length(body_height),
-        Constraint::Length(1),
+        Constraint::Length(gap),
         Constraint::Length(1),
         Constraint::Fill(1),
         Constraint::Length(footer_height),
@@ -146,10 +185,15 @@ pub fn draw(frame: &mut Frame, app: &App) {
     draw_header(frame, header, app, roomy);
     draw_cards(frame, body, app, &sections, columns, &cards);
     draw_status(frame, status, app);
-    frame.render_widget(
-        Paragraph::new(footer_lines).alignment(Alignment::Center),
-        footer,
-    );
+    if app.confirm.is_none() && app.sign_in.is_none() {
+        frame.render_widget(
+            Paragraph::new(footer_lines).alignment(Alignment::Center),
+            footer,
+        );
+    }
+    if let Some(confirm) = &app.confirm {
+        draw_confirmation(frame, app, confirm);
+    }
     if app.help {
         draw_help(frame, app);
     }
@@ -158,19 +202,26 @@ pub fn draw(frame: &mut Frame, app: &App) {
     }
 }
 
-fn sign_in_lines(choice: SignInChoice) -> Vec<Line<'static>> {
+fn sign_in_lines(choice: SignInChoice, compact: bool) -> Vec<Line<'static>> {
     let link_detail = match choice.provider {
         Provider::Codex => "they open it and enter the code shown here",
         Provider::Claude => "they sign in and send back the code they get",
     };
-    let options = [
-        (
-            SignIn::Browser,
-            "Use a browser on this computer",
-            "opens the sign-in page here",
-        ),
-        (SignIn::Link, "Send a link to someone else", link_detail),
-    ];
+    let options = if compact {
+        [
+            (SignIn::Browser, "Local browser", "Sign in here"),
+            (SignIn::Link, "Send a link", "Use another device"),
+        ]
+    } else {
+        [
+            (
+                SignIn::Browser,
+                "Use a browser on this computer",
+                "opens the sign-in page here",
+            ),
+            (SignIn::Link, "Send a link to someone else", link_detail),
+        ]
+    };
     let mut lines = vec![];
     for (index, (method, title, detail)) in options.into_iter().enumerate() {
         if index > 0 {
@@ -194,7 +245,8 @@ fn sign_in_lines(choice: SignInChoice) -> Vec<Line<'static>> {
 }
 
 fn draw_sign_in(frame: &mut Frame, choice: SignInChoice) {
-    let lines = sign_in_lines(choice);
+    let compact = frame.area().width < 50;
+    let lines = sign_in_lines(choice, compact);
     let width = lines.iter().map(Line::width).max().unwrap_or(0) as u16 + 4;
     let height = lines.len() as u16 + 2;
     let [column] = Layout::horizontal([Constraint::Length(width.max(40))])
@@ -214,7 +266,11 @@ fn draw_sign_in(frame: &mut Frame, choice: SignInChoice) {
         .title(Span::styled(format!(" Sign in to {name} "), accent()))
         .title_bottom(
             Line::from(Span::styled(
-                " ↑↓ choose · enter continue · esc cancel ",
+                if compact {
+                    " ↑↓ · enter · esc cancel "
+                } else {
+                    " ↑↓ choose · enter continue · esc cancel "
+                },
                 dim(),
             ))
             .right_aligned(),
@@ -231,14 +287,18 @@ fn draw_header(frame: &mut Frame, area: Rect, app: &App, roomy: bool) {
     } else {
         vec![Line::from(Span::styled("halte", accent()))]
     };
-    lines.push(Line::from(vec![
-        Span::styled("One station for your AI coding accounts", dim()),
-        Span::styled("  ·  ", dim()),
-        Span::styled(
-            app.screen.title(),
-            Style::new().add_modifier(Modifier::BOLD),
-        ),
-    ]));
+    if area.width < 62 {
+        lines.push(Line::raw(app.screen.title()));
+    } else {
+        lines.push(Line::from(vec![
+            Span::styled("One station for your AI coding accounts", dim()),
+            Span::styled("  ·  ", dim()),
+            Span::styled(
+                app.screen.title(),
+                Style::new().add_modifier(Modifier::BOLD),
+            ),
+        ]));
+    }
     frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center), area);
 }
 
@@ -297,7 +357,9 @@ fn draw_cards(
     for (section, area) in sections.iter().zip(areas.iter()) {
         let is_focused = focused == Some(section.provider);
         let border = if is_focused { accent() } else { dim() };
-        let auto = if section.auto {
+        let auto = if section.active.is_empty() && section.native_account().is_none() {
+            Span::raw("")
+        } else if section.auto {
             Span::styled(" auto-switch on ", good())
         } else {
             Span::styled(" auto-switch off ", dim())
@@ -309,8 +371,17 @@ fn draw_cards(
             .title(provider_title(section.provider))
             .title(Line::from(auto).right_aligned());
         let inner = block.inner(*area);
+        let lines = card_lines(app, section, inner.width, rows);
+        let offset = if is_focused {
+            let row = app.cursor.saturating_sub(app.first_index(section.provider));
+            (row + 1).saturating_sub(usize::from(inner.height))
+        } else {
+            0
+        };
         frame.render_widget(
-            Paragraph::new(card_lines(app, section, inner.width, rows)).block(block),
+            Paragraph::new(lines)
+                .scroll((offset as u16, 0))
+                .block(block),
             *area,
         );
     }
@@ -331,31 +402,36 @@ fn provider_title(provider: Provider) -> Line<'static> {
 }
 
 fn list_rows(app: &App, section: &Section) -> usize {
-    section
-        .items()
-        .iter()
-        .filter(|item| app.screen.shows(item))
-        .count()
-        .max(1)
+    app.items(section).len().max(1)
 }
 
 fn card_lines(app: &App, section: &Section, width: u16, rows: usize) -> Vec<Line<'static>> {
     let mut index = app.first_index(section.provider);
     let mut lines = vec![];
-    for item in section.items() {
-        if !app.screen.shows(&item) {
-            continue;
-        }
+    for item in app.items(section) {
         lines.push(item_line(section, &item, index == app.cursor, width));
         index = index.saturating_add(1);
     }
     if lines.is_empty() {
         lines.push(Line::from(Span::styled("nothing to choose here", dim())));
     }
+    let Some(account) = &section.preview else {
+        return lines;
+    };
     lines.resize(rows.max(lines.len()), Line::raw(""));
     lines.push(Line::raw(""));
     let mut heading = vec![Span::styled("QUOTA", dim().add_modifier(Modifier::BOLD))];
-    if let Some(state) = quota_state(section, now()) {
+    let owner = &account.email;
+    let state = quota_state(section, now());
+    let available = usize::from(width).saturating_sub(8);
+    let owner = shorten(
+        owner,
+        available
+            .saturating_sub(state.as_ref().map_or(0, |s| s.chars().count() + 2))
+            .max(8),
+    );
+    heading.push(Span::styled(format!(" · {owner}"), dim()));
+    if let Some(state) = state {
         heading.push(Span::styled(format!("  {state}"), dim()));
     }
     lines.push(Line::from(heading));
@@ -390,10 +466,8 @@ fn item_line(section: &Section, item: &Item, selected: bool, width: u16) -> Line
                 ("○", dim())
             },
             match &section.native {
-                Native::Email(email) => email.clone(),
-                Native::Loading => "system login…".to_owned(),
-                Native::SignedOut => "system login (signed out)".to_owned(),
-                Native::Unknown => "system login".to_owned(),
+                Native::Cached(email) | Native::Email(email) => email.clone(),
+                _ => unreachable!("only verified accounts appear in the picker"),
             },
             if effective { good() } else { Style::new() },
         ),
@@ -411,9 +485,12 @@ fn item_line(section: &Section, item: &Item, selected: bool, width: u16) -> Line
     if matches!(item, Item::Retained(_)) {
         tags.push("signed out");
     }
-    let merged = matches!(item, Item::Active(account) if section.system_profile() == Some(account));
-    if matches!(item, Item::Native) || merged {
-        tags.push("system");
+    if let Some(duplicate) = section.duplicate() {
+        match item {
+            Item::Native => tags.push("CLI · e"),
+            Item::Active(account) if account == duplicate => tags.push("Halte · e"),
+            _ => {}
+        }
     }
     let tags = tags.join(" · ");
     let room = usize::from(width).saturating_sub(4 + 2 + tags.chars().count());
@@ -511,32 +588,81 @@ fn usage_line(usage: &Usage, reset: String, column: usize, width: u16) -> Line<'
     ])
 }
 
-fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
-    let line = if let Some(entry) = &app.confirm {
-        let name = match &entry.item {
-            Item::Active(account) | Item::Retained(account) => account.email.as_str(),
-            _ => "",
-        };
-        Line::from(vec![
-            Span::styled("Remove ", warn().add_modifier(Modifier::BOLD)),
-            Span::styled(
-                format!("{} {name}", entry.provider),
-                Style::new().add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                " and its private data? ",
-                warn().add_modifier(Modifier::BOLD),
-            ),
-            Span::styled("y", accent()),
-            Span::styled("/", dim()),
-            Span::styled("N", accent()),
-        ])
-    } else if let Some((level, text)) = &app.message {
-        Line::from(Span::styled(text.clone(), level_style(*level)))
-    } else {
-        Line::raw("")
+fn draw_confirmation(frame: &mut Frame, app: &App, confirm: &Confirmation) {
+    let (provider, account, action, detail) = match confirm {
+        Confirmation::SignOutNative(provider, account, _) => (
+            *provider,
+            account,
+            "Sign out",
+            "Also signs out the local CLI",
+        ),
+        Confirmation::SignOut(provider, account) => {
+            (*provider, account, "Sign out", "Keep local profile")
+        }
+        Confirmation::Remove(entry) => {
+            let (Item::Active(account) | Item::Retained(account)) = &entry.item else {
+                return;
+            };
+            (
+                entry.provider,
+                account,
+                "Remove",
+                "Delete private profile data",
+            )
+        }
     };
-    frame.render_widget(Paragraph::new(line).alignment(Alignment::Center), area);
+    let default = app
+        .section(provider)
+        .is_some_and(|s| s.effective.as_deref() == account.profile_id());
+    let width = frame.area().width.min(66);
+    let email_lines = |email: &str| {
+        email
+            .chars()
+            .collect::<Vec<_>>()
+            .chunks(usize::from(width) - 4)
+            .map(|chunk| {
+                Line::styled(
+                    chunk.iter().collect::<String>(),
+                    Style::new().add_modifier(Modifier::BOLD),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut lines = email_lines(&account.email);
+    lines.push(Line::raw(detail));
+    if let Confirmation::SignOutNative(_, _, Some(next)) = confirm {
+        lines.push(Line::styled(
+            match provider {
+                Provider::Codex => "Move login to local Codex:",
+                Provider::Claude => "Sign in to local Claude:",
+            },
+            warn(),
+        ));
+        lines.extend(email_lines(&next.email));
+    } else if default {
+        lines.push(Line::styled("Default will change", warn()));
+    }
+    lines.push(Line::styled("y/N · Esc cancel", accent()));
+    let [column] = Layout::horizontal([Constraint::Length(width)])
+        .flex(Flex::Center)
+        .areas(frame.area());
+    let [area] = Layout::vertical([Constraint::Length(lines.len() as u16 + 2)])
+        .flex(Flex::Center)
+        .areas(column);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(warn())
+        .padding(Padding::horizontal(1))
+        .title(format!(" {action} · {provider}? "));
+    frame.render_widget(Clear, area);
+    frame.render_widget(Paragraph::new(lines).block(block), area);
+}
+
+fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
+    if let Some((level, text)) = &app.message {
+        let line = Line::styled(text.as_str(), level_style(*level));
+        frame.render_widget(Paragraph::new(line).alignment(Alignment::Center), area);
+    }
 }
 
 fn draw_help(frame: &mut Frame, app: &App) {
@@ -546,15 +672,18 @@ fn draw_help(frame: &mut Frame, app: &App) {
         .flat_map(|(_, keys)| keys.iter().map(|(k, _)| k.chars().count()))
         .max()
         .unwrap_or(0);
+    let compact = frame.area().height < 24;
     let mut lines = vec![];
     for (index, (title, keys)) in groups.iter().enumerate() {
-        if index > 0 {
-            lines.push(Line::raw(""));
+        if !compact {
+            if index > 0 {
+                lines.push(Line::raw(""));
+            }
+            lines.push(Line::from(Span::styled(
+                *title,
+                dim().add_modifier(Modifier::BOLD),
+            )));
         }
-        lines.push(Line::from(Span::styled(
-            *title,
-            dim().add_modifier(Modifier::BOLD),
-        )));
         for (key, description) in keys {
             lines.push(Line::from(vec![
                 Span::styled(format!("{key:<key_width$}"), accent()),
@@ -562,6 +691,19 @@ fn draw_help(frame: &mut Frame, app: &App) {
                 Span::raw(*description),
             ]));
         }
+    }
+    if app.screen == crate::Screen::Home && (frame.area().width < 49 || frame.area().height < 16) {
+        lines = [
+            "↑↓ j/k move   ←→ Tab switch",
+            "Enter launch   Space default",
+            "a add   o sign out",
+            "D remove   s signed out",
+            "r refresh   e both logins",
+            "? help   Esc cancel   q quit",
+        ]
+        .into_iter()
+        .map(Line::raw)
+        .collect();
     }
     let content = lines.iter().map(Line::width).max().unwrap_or(0) as u16;
     let width = (content + 4).max(30);
@@ -583,24 +725,56 @@ fn draw_help(frame: &mut Frame, app: &App) {
 }
 
 fn footer_lines(app: &App, width: u16) -> Vec<Line<'static>> {
-    let hints = app.screen.hints();
+    let entry = app.selected();
+    let mut hints = app.screen.hints(entry.as_ref().map(|e| &e.item));
+    if app.show_retained {
+        hints.insert(0, ("s", "hide signed out"));
+    }
+    if app.visible().any(|s| s.duplicate().is_some())
+        && !matches!(
+            app.screen,
+            crate::Screen::Remove { .. } | crate::Screen::Login
+        )
+    {
+        hints.insert(
+            0,
+            (
+                "e",
+                if app.expanded {
+                    "merge logins"
+                } else {
+                    "both logins"
+                },
+            ),
+        );
+    }
+    if width < 50 {
+        if app.show_retained && app.expanded {
+            hints.retain(|(key, _)| *key != "e");
+        }
+        hints.retain(|(key, _)| !matches!(*key, "↑↓" | "q"));
+    }
     let line = |hints: &[(&'static str, &'static str)]| {
         let mut spans = vec![];
         for (index, (key, action)) in hints.iter().enumerate() {
             if index > 0 {
-                spans.push(Span::styled("   ", dim()));
+                spans.push(Span::styled(if width < 82 { "  " } else { "   " }, dim()));
             }
             spans.push(Span::styled(*key, accent()));
             spans.push(Span::styled(format!(" {action}"), dim()));
         }
         Line::from(spans)
     };
-    let full = line(&hints);
-    if full.width() <= usize::from(width) {
-        return vec![full];
+    let mut lines = vec![];
+    let mut start = 0;
+    for end in 1..hints.len() {
+        if line(&hints[start..=end]).width() > usize::from(width) {
+            lines.push(line(&hints[start..end]));
+            start = end;
+        }
     }
-    let (first, second) = hints.split_at(hints.len().div_ceil(2));
-    vec![line(first), line(second)]
+    lines.push(line(&hints[start..]));
+    lines
 }
 
 #[cfg(test)]
@@ -625,6 +799,10 @@ mod tests {
             quota,
             cached: None,
             native: Native::Email("me@example.com".into()),
+            preview: Some(Account {
+                id: "sample".into(),
+                email: emails.first().copied().unwrap_or("me@example.com").into(),
+            }),
         }
     }
 
@@ -693,7 +871,7 @@ mod tests {
         assert!(codex.contains("✻ Claude Code"), "{text}");
         assert!(text.contains("▸ ● a@example.com"), "{text}");
         assert!(text.contains("default"), "{text}");
-        assert!(text.contains("system"), "{text}");
+        assert!(!text.contains("system"), "{text}");
         assert!(text.contains("5-hour"), "{text}");
         assert!(text.contains("50%"), "{text}");
         assert!(text.contains("login token expired"), "{text}");
@@ -724,7 +902,7 @@ mod tests {
             "Keys",
             "next provider",
             "shift+tab",
-            "set as default and stay",
+            "set default for Halte and CLI",
             "add an account",
             "remove profile",
             "any key closes",
@@ -860,5 +1038,66 @@ mod tests {
             .position(|l| l.contains("✻ Claude Code"))
             .unwrap();
         assert!(claude > codex, "{text}");
+    }
+
+    #[test]
+    fn compact_terminals_keep_every_selection_visible() {
+        let mut app = sample(Screen::Home);
+        for (w, h) in [(32, 10), (44, 20), (80, 12), (100, 12)] {
+            for cursor in 0..app.entries().len() {
+                app.cursor = cursor;
+                let text = screen_text(&app, w, h);
+                assert_eq!(text.matches('▸').count(), 1, "{w}x{h} row {cursor}\n{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn footer_and_confirmation_follow_the_selected_action() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        let mut app = sample(Screen::Home);
+        app.cursor = 3;
+        let text = screen_text(&app, 80, 24);
+        assert!(
+            text.contains("enter sign in") && !text.contains("space set default"),
+            "{text}"
+        );
+        app.cursor = 1;
+        let text = screen_text(&app, 80, 24);
+        assert!(text.contains("QUOTA · a@example.com"), "{text}");
+        for key in ['o', 'D'] {
+            app.handle_key(KeyEvent::from(KeyCode::Char(key))).unwrap();
+            let text = screen_text(&app, 44, 20);
+            assert!(
+                text.contains("y/N · Esc cancel") && !text.contains("enter launch"),
+                "{text}"
+            );
+            app.handle_key(KeyEvent::from(KeyCode::Esc)).unwrap();
+        }
+    }
+
+    #[test]
+    fn switching_default_keeps_emails_on_their_rows_and_moves_the_marker() {
+        let mut first = section(Provider::Codex, &["a@example.com"], Quota::Loading);
+        first.native = Native::Email("b@example.com".into());
+        first.effective = None;
+        let mut app = App::new(Screen::Home, vec![first]);
+        app.cursor = 0;
+        let before = screen_text(&app, 80, 24);
+        let mut next = section(Provider::Codex, &["b@example.com"], Quota::Loading);
+        next.native = Native::Email("a@example.com".into());
+        next.effective = None;
+        app.replace_sections(vec![next]);
+        app.focus_native(Provider::Codex);
+        let after = screen_text(&app, 80, 24);
+        for email in ["a@example.com", "b@example.com"] {
+            assert_eq!(
+                before.lines().position(|l| l.contains(email)),
+                after.lines().position(|l| l.contains(email))
+            );
+        }
+        assert!(before.contains("● b@example.com"), "{before}");
+        assert!(after.contains("▸ ● a@example.com"), "{after}");
+        assert!(after.contains("○ b@example.com"), "{after}");
     }
 }

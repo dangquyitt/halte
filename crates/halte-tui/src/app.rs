@@ -39,27 +39,36 @@ impl Screen {
         }
     }
 
-    pub fn hints(self) -> Vec<(&'static str, &'static str)> {
+    pub fn hints(self, selected: Option<&Item>) -> Vec<(&'static str, &'static str)> {
+        let Some(item) = selected else {
+            return vec![("esc", "cancel")];
+        };
         let mut hints = vec![("↑↓", "move")];
         if self.provider().is_none() {
             hints.push(("tab", "provider"));
         }
-        if self == Screen::Home {
-            hints.push(("space", "set default"));
+        if self != Screen::Home {
+            hints.extend([("enter", self.action()), ("?", "keys"), ("esc", "cancel")]);
+            return hints;
         }
-        hints.push(("enter", self.action()));
-        if self == Screen::Home {
-            hints.extend([("?", "more"), ("q", "quit")]);
-        } else {
-            hints.extend([("?", "keys"), ("esc", "cancel")]);
+        match item {
+            Item::Active(_) | Item::Native => {
+                hints.extend([("space", "set default"), ("enter", "launch once")])
+            }
+            Item::Retained(_) => hints.extend([("enter", "sign in again"), ("D", "remove")]),
+            Item::SignIn => hints.push(("enter", "sign in")),
         }
+        hints.extend([("?", "more"), ("q", "quit")]);
         hints
     }
 
     pub fn keymap(self) -> Vec<(&'static str, Vec<(&'static str, &'static str)>)> {
         let mut keys = vec![("↑ ↓   k j", "move within provider (wraps)")];
         if self.provider().is_none() {
-            keys.extend([("tab", "next provider"), ("shift+tab", "previous provider")]);
+            keys.extend([
+                ("tab →", "next provider"),
+                ("shift+tab ←", "previous provider"),
+            ]);
         }
         let movement = ("Move", keys);
         let other = (
@@ -86,14 +95,17 @@ impl Screen {
                 "Use",
                 vec![
                     ("enter", "launch once"),
-                    ("space", "set as default and stay"),
+                    ("space", "set default for Halte and CLI"),
                 ],
             ),
             (
                 "Account",
                 vec![
                     ("a", "add an account (sign in)"),
-                    ("o", "sign out"),
+                    ("o", "sign out (asks y/N)"),
+                    ("s", "show / hide signed-out profiles"),
+                    ("r", "refresh accounts and quota"),
+                    ("e", "show / hide duplicate logins"),
                     ("D  delete", "remove profile (asks y/N)"),
                 ],
             ),
@@ -116,7 +128,7 @@ impl Screen {
             (Screen::Home, _)
                 | (Screen::Use { .. }, Item::Active(_) | Item::Native)
                 | (Screen::Login, Item::SignIn)
-                | (Screen::Logout { .. }, Item::Active(_))
+                | (Screen::Logout { .. }, Item::Active(_) | Item::Native)
                 | (Screen::Remove { .. }, Item::Active(_) | Item::Retained(_))
         )
     }
@@ -126,6 +138,12 @@ impl Screen {
 pub struct Account {
     pub id: String,
     pub email: String,
+}
+
+impl Account {
+    pub fn profile_id(&self) -> Option<&str> {
+        (self.id != "--native").then_some(self.id.as_str())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -153,6 +171,7 @@ pub enum Quota {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Native {
     Loading,
+    Cached(String),
     Email(String),
     SignedOut,
     Unknown,
@@ -168,42 +187,32 @@ pub struct Section {
     pub quota: Quota,
     pub cached: Option<(Vec<Usage>, u64)>,
     pub native: Native,
+    pub preview: Option<Account>,
 }
 
 impl Section {
-    pub fn selection_key(&self) -> &str {
-        self.effective.as_deref().unwrap_or("--native")
+    pub fn native_account(&self) -> Option<Account> {
+        match &self.native {
+            Native::Cached(email) | Native::Email(email) => Some(Account {
+                id: "--native".into(),
+                email: email.clone(),
+            }),
+            _ => None,
+        }
     }
 
-    pub fn system_profile(&self) -> Option<&Account> {
-        let Native::Email(email) = &self.native else {
+    pub fn duplicate(&self) -> Option<&Account> {
+        let (Native::Cached(email) | Native::Email(email)) = &self.native else {
             return None;
         };
         self.active
             .iter()
-            .find(|account| account.email.eq_ignore_ascii_case(email))
-    }
-
-    fn is_system(&self, account: &Account) -> bool {
-        self.system_profile() == Some(account)
-    }
-
-    pub fn items(&self) -> Vec<Item> {
-        let mut items: Vec<Item> = self.active.iter().cloned().map(Item::Active).collect();
-        if self.system_profile().is_none() {
-            items.push(Item::Native);
-        }
-        items.extend(self.retained.iter().cloned().map(Item::Retained));
-        items.push(Item::SignIn);
-        items
+            .find(|a| a.email.eq_ignore_ascii_case(email))
     }
 
     pub fn is_effective(&self, item: &Item) -> bool {
         match item {
-            Item::Active(account) => match &self.effective {
-                Some(id) => *id == account.id,
-                None => self.is_system(account),
-            },
+            Item::Active(account) => self.effective.as_ref() == Some(&account.id),
             Item::Native => self.effective.is_none(),
             _ => false,
         }
@@ -237,6 +246,11 @@ pub enum Outcome {
         provider: Provider,
         method: SignIn,
     },
+    LogoutNative {
+        provider: Provider,
+        email: String,
+        promote: Option<Account>,
+    },
     Logout {
         provider: Provider,
         account: Account,
@@ -255,6 +269,7 @@ pub enum Outcome {
 pub enum Effect {
     Stay,
     Quit,
+    Refresh,
     Exit(Outcome),
     SetDefault {
         provider: Provider,
@@ -275,13 +290,24 @@ pub struct SignInChoice {
     pub method: SignIn,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Confirmation {
+    SignOut(Provider, Account),
+    SignOutNative(Provider, Account, Option<Account>),
+    Remove(Entry),
+}
+
 pub struct App {
     pub screen: Screen,
     pub sections: Vec<Section>,
     pub cursor: usize,
+    pub show_retained: bool,
+    pub expanded: bool,
+    navigated: bool,
+    pending: Option<(Provider, String, Effect)>,
     // Remember rows by identity since background updates can move them.
     remembered: Vec<Entry>,
-    pub confirm: Option<Entry>,
+    pub confirm: Option<Confirmation>,
     pub message: Option<(Level, String)>,
     pub help: bool,
     pub sign_in: Option<SignInChoice>,
@@ -294,6 +320,10 @@ impl App {
             screen,
             sections,
             cursor: 0,
+            show_retained: false,
+            expanded: false,
+            navigated: false,
+            pending: None,
             remembered: Vec::new(),
             confirm: None,
             message: None,
@@ -323,19 +353,59 @@ impl App {
         self.sections.iter().find(|s| s.provider == provider)
     }
 
+    pub fn items(&self, section: &Section) -> Vec<Item> {
+        let duplicate = section.duplicate();
+        let merge = !self.expanded && !matches!(self.screen, Screen::Remove { .. });
+        let mut items = vec![];
+        for account in &section.active {
+            if merge && Some(account) == duplicate && section.effective.is_none() {
+                continue;
+            }
+            items.push(Item::Active(account.clone()));
+        }
+        if let Native::Cached(email) | Native::Email(email) = &section.native
+            && (!merge || duplicate.is_none() || section.effective.is_none())
+        {
+            // A login changes storage when it becomes the default. Keep its row
+            // ordered by email so the marker moves, not the account.
+            let position =
+                items.partition_point(|item| matches!(item, Item::Active(a) if &a.email <= email));
+            items.insert(position, Item::Native);
+        }
+        if self.show_retained || matches!(self.screen, Screen::Remove { .. }) {
+            items.extend(section.retained.iter().cloned().map(Item::Retained));
+        }
+        items.push(Item::SignIn);
+        items.retain(|item| self.screen.shows(item));
+        items
+    }
+
     pub fn entries(&self) -> Vec<Entry> {
         self.visible()
             .flat_map(|section| {
-                section
-                    .items()
-                    .into_iter()
-                    .filter(|item| self.screen.shows(item))
-                    .map(|item| Entry {
-                        provider: section.provider,
-                        item,
-                    })
+                self.items(section).into_iter().map(|item| Entry {
+                    provider: section.provider,
+                    item,
+                })
             })
             .collect()
+    }
+
+    pub fn preview_for(&self, section: &Section) -> Option<Account> {
+        if !matches!(self.screen, Screen::Home | Screen::Use { .. }) {
+            return None;
+        }
+        let entries = self.entries();
+        let index = if entries.get(self.cursor)?.provider == section.provider {
+            self.cursor
+        } else {
+            self.preferred_row(&entries, section.provider)?
+        };
+        match &entries[index].item {
+            Item::Active(a) => Some(a.clone()),
+            Item::Native => section.native_account(),
+            _ => None,
+        }
     }
 
     pub fn selected(&self) -> Option<Entry> {
@@ -345,6 +415,10 @@ impl App {
     pub fn replace_sections(&mut self, sections: Vec<Section>) {
         let previous = self.selected();
         self.sections = sections;
+        self.restore(previous);
+    }
+
+    fn restore(&mut self, previous: Option<Entry>) {
         let entries = self.entries();
         self.remembered.retain(|entry| entries.contains(entry));
         self.cursor = previous
@@ -377,20 +451,47 @@ impl App {
     }
 
     pub fn set_native(&mut self, provider: Provider, native: Native) {
-        let mut sections = self.sections.clone();
-        if let Some(section) = sections.iter_mut().find(|s| s.provider == provider) {
+        let previous = self.selected();
+        if let Some(section) = self.sections.iter_mut().find(|s| s.provider == provider) {
+            let initial = section.native == Native::Loading;
             section.native = native;
+            if initial
+                && !self.navigated
+                && previous.as_ref().is_some_and(|e| e.provider == provider)
+                && section.effective.is_none()
+                && let Some(index) = self.preferred_row(&self.entries(), provider)
+            {
+                self.cursor = index;
+            } else {
+                self.restore(previous);
+            }
         }
-        self.replace_sections(sections);
     }
 
-    pub fn set_quota(&mut self, provider: Provider, id: &str, quota: Quota) {
-        if let Some(section) = self
-            .sections
-            .iter_mut()
-            .find(|s| s.provider == provider && s.selection_key() == id)
+    pub fn focus_native(&mut self, provider: Provider) {
+        if let Some(index) = self
+            .entries()
+            .iter()
+            .position(|e| e.provider == provider && e.item == Item::Native)
         {
-            section.quota = quota;
+            self.cursor = index;
+        }
+    }
+
+    pub fn focus_account(&mut self, provider: Provider, id: &str) {
+        self.navigated = self
+            .section(provider)
+            .is_some_and(|s| s.active.iter().any(|a| a.id == id));
+        let entries = self.entries();
+        if let Some(index) = entries
+            .iter()
+            .position(|entry| {
+                entry.provider == provider
+                    && matches!(&entry.item, Item::Active(a) | Item::Retained(a) if a.id == id)
+            })
+            .or_else(|| self.preferred_row(&entries, provider))
+        {
+            self.cursor = index;
         }
     }
 
@@ -399,8 +500,14 @@ impl App {
         let Some(current) = entries.get(self.cursor) else {
             return;
         };
-        let switch = matches!(code, KeyCode::Tab | KeyCode::BackTab);
-        let backward = matches!(code, KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab);
+        let switch = matches!(
+            code,
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right
+        );
+        let backward = matches!(
+            code,
+            KeyCode::Up | KeyCode::Char('k') | KeyCode::BackTab | KeyCode::Left
+        );
         // Walk once around the list, skipping rows outside the requested scope.
         let mut candidates = (self.cursor + 1..entries.len())
             .chain(0..self.cursor)
@@ -441,7 +548,50 @@ impl App {
         if !KeyModifiers::SHIFT.contains(key.modifiers) {
             return Ok(Effect::Stay);
         }
-        Ok(self.key(key.code))
+        if self.pending.take().is_some() && key.code == KeyCode::Esc {
+            self.message = None;
+            return Ok(Effect::Stay);
+        }
+        let effect = self.key(key.code);
+        // Cached emails are display hints. Never route a launch through a stale login.
+        if let Effect::Exit(Outcome::Run {
+            provider,
+            target: Target::Native,
+        })
+        | Effect::SetDefault {
+            provider,
+            target: Target::Native,
+            ..
+        } = &effect
+            && let Some(Native::Cached(email)) = self.section(*provider).map(|s| &s.native)
+        {
+            self.pending = Some((*provider, email.clone(), effect));
+            self.message = Some((Level::Info, "checking login… · Esc cancel".into()));
+            return Ok(Effect::Stay);
+        }
+        Ok(effect)
+    }
+
+    pub fn resume_verified(&mut self, provider: Provider) -> Option<Effect> {
+        let (waiting, email, _) = self.pending.as_ref()?;
+        if *waiting != provider {
+            return None;
+        }
+        let verified = matches!(
+            self.section(provider).map(|s| &s.native),
+            Some(Native::Email(current)) if current.eq_ignore_ascii_case(email)
+        );
+        let (_, _, effect) = self.pending.take()?;
+        if verified {
+            self.message = None;
+            Some(effect)
+        } else {
+            self.message = Some((
+                Level::Warn,
+                "login changed or unavailable · select again".into(),
+            ));
+            None
+        }
     }
 
     fn ask_sign_in(&mut self, provider: Provider) -> Effect {
@@ -480,17 +630,28 @@ impl App {
     }
 
     fn key(&mut self, code: KeyCode) -> Effect {
+        self.navigated = true;
         if let Some(effect) = self.choose_sign_in(code) {
             return effect;
         }
-        if let Some(entry) = self.confirm.take() {
-            return match code {
-                KeyCode::Char('y' | 'Y') => self.removal(entry),
-                _ => {
-                    self.message = Some((Level::Info, "removal cancelled".into()));
-                    Effect::Stay
-                }
-            };
+        if let Some(confirm) = self.confirm.take() {
+            if matches!(code, KeyCode::Char('y' | 'Y')) {
+                return match confirm {
+                    Confirmation::SignOut(provider, account) => {
+                        Effect::Exit(Outcome::Logout { provider, account })
+                    }
+                    Confirmation::SignOutNative(provider, account, promote) => {
+                        Effect::Exit(Outcome::LogoutNative {
+                            provider,
+                            email: account.email,
+                            promote,
+                        })
+                    }
+                    Confirmation::Remove(entry) => self.removal(entry),
+                };
+            }
+            self.message = Some((Level::Info, "cancelled".into()));
+            return Effect::Stay;
         }
         if self.help {
             self.help = false;
@@ -506,6 +667,8 @@ impl App {
             | KeyCode::Down
             | KeyCode::Char('k' | 'j')
             | KeyCode::Tab
+            | KeyCode::Left
+            | KeyCode::Right
             | KeyCode::BackTab => {
                 self.navigate(code);
                 Effect::Stay
@@ -516,6 +679,25 @@ impl App {
             }
             KeyCode::Esc | KeyCode::Char('q') => Effect::Quit,
             KeyCode::Enter => self.primary(),
+            KeyCode::Char('r') => Effect::Refresh,
+            KeyCode::Char('s') if self.screen == Screen::Home => {
+                let previous = self.selected();
+                self.show_retained = !self.show_retained;
+                self.restore(previous);
+                let label = if self.show_retained {
+                    "showing signed-out profiles"
+                } else {
+                    "signed-out profiles hidden"
+                };
+                self.message = Some((Level::Info, label.into()));
+                Effect::Stay
+            }
+            KeyCode::Char('e') if self.visible().any(|s| s.duplicate().is_some()) => {
+                let previous = self.selected();
+                self.expanded = !self.expanded;
+                self.restore(previous);
+                Effect::Stay
+            }
             KeyCode::Char(c) if self.screen == Screen::Home => self.shortcut(c),
             KeyCode::Delete if self.screen == Screen::Home => self.shortcut('D'),
             _ => Effect::Stay,
@@ -528,15 +710,7 @@ impl App {
         };
         match self.screen {
             Screen::Home => match entry.item {
-                Item::Retained(_) => {
-                    self.message = Some((
-                        Level::Warn,
-                        "this profile is signed out · press a to sign in again or D to remove"
-                            .into(),
-                    ));
-                    Effect::Stay
-                }
-                Item::SignIn => self.ask_sign_in(entry.provider),
+                Item::Retained(_) | Item::SignIn => self.ask_sign_in(entry.provider),
                 _ => self.run(entry),
             },
             Screen::Use { .. } => self.set_default(entry),
@@ -568,10 +742,7 @@ impl App {
     }
 
     fn unsupported(&mut self, action: &str) -> Effect {
-        self.message = Some((
-            Level::Warn,
-            format!("{action} needs a signed-in account or native"),
-        ));
+        self.message = Some((Level::Warn, format!("{action} needs a signed-in account")));
         Effect::Stay
     }
 
@@ -598,10 +769,32 @@ impl App {
 
     fn logout(&mut self, entry: Entry) -> Effect {
         match entry.item {
-            Item::Active(account) => Effect::Exit(Outcome::Logout {
-                provider: entry.provider,
-                account,
-            }),
+            Item::Active(account) => {
+                self.confirm = Some(Confirmation::SignOut(entry.provider, account));
+                Effect::Stay
+            }
+            Item::Native => {
+                if let Some(account) = self
+                    .section(entry.provider)
+                    .and_then(Section::native_account)
+                {
+                    let promote = self
+                        .section(entry.provider)
+                        .and_then(|s| {
+                            s.active
+                                .iter()
+                                .filter(|a| !a.email.eq_ignore_ascii_case(&account.email))
+                                .min_by_key(|a| s.effective.as_ref() != Some(&a.id))
+                        })
+                        .cloned();
+                    self.confirm = Some(Confirmation::SignOutNative(
+                        entry.provider,
+                        account,
+                        promote,
+                    ));
+                }
+                Effect::Stay
+            }
             _ => {
                 self.message = Some((Level::Warn, "only a signed-in account can sign out".into()));
                 Effect::Stay
@@ -612,7 +805,7 @@ impl App {
     fn ask_removal(&mut self, entry: Entry) -> Effect {
         match &entry.item {
             Item::Active(_) | Item::Retained(_) => {
-                self.confirm = Some(entry);
+                self.confirm = Some(Confirmation::Remove(entry));
             }
             _ => {
                 self.message = Some((Level::Warn, "only a saved profile can be removed".into()));
@@ -661,7 +854,8 @@ mod tests {
             auto: false,
             quota: Quota::Loading,
             cached: None,
-            native: Native::Unknown,
+            native: Native::Email("local@example.com".into()),
+            preview: None,
         }
     }
 
@@ -678,7 +872,7 @@ mod tests {
     #[test]
     fn screens_show_only_their_items() {
         let cases = [
-            ("home", Screen::Home, 9),
+            ("home", Screen::Home, 7),
             ("use all", Screen::Use { provider: None }, 5),
             (
                 "use codex",
@@ -688,7 +882,7 @@ mod tests {
                 3,
             ),
             ("login", Screen::Login, 2),
-            ("logout", Screen::Logout { provider: None }, 3),
+            ("logout", Screen::Logout { provider: None }, 5),
             ("remove", Screen::Remove { provider: None }, 5),
         ];
         for (name, screen, count) in cases {
@@ -708,48 +902,60 @@ mod tests {
     }
 
     #[test]
-    fn a_system_login_matching_a_profile_merges_into_it() {
-        let mut codex = section(Provider::Codex, &["a", "b"], None);
-        let cases = [
-            ("unknown email keeps the row", Native::Unknown, true),
-            (
-                "other email keeps the row",
-                Native::Email("x@example.com".into()),
-                true,
-            ),
-            (
-                "matching email hides the row",
-                Native::Email("A@example.com".into()),
-                false,
-            ),
-        ];
-        for (name, native, row) in cases {
-            let mut section = codex.clone();
-            section.native = native;
-            assert_eq!(section.items().contains(&Item::Native), row, "{name}");
-        }
-        codex.native = Native::Email("a@example.com".into());
-        let a = Item::Active(account("a"));
-        assert!(codex.is_effective(&a));
-        assert_eq!(codex.system_profile(), Some(&account("a")));
+    fn matching_logins_keep_distinct_launch_targets() {
+        let mut app = app(Screen::Home);
+        app.set_native(Provider::Codex, Native::Email("a@example.com".into()));
+        assert!(
+            !app.entries()
+                .iter()
+                .any(|e| e.provider == Provider::Codex && e.item == Item::Native)
+        );
+        app.key(KeyCode::Char('e'));
+        app.cursor = 1;
+        assert!(matches!(
+            app.key(KeyCode::Enter),
+            Effect::Exit(Outcome::Run {
+                target: Target::Native,
+                ..
+            })
+        ));
+        app.cursor = 0;
+        assert!(matches!(
+            app.key(KeyCode::Enter),
+            Effect::Exit(Outcome::Run {
+                target: Target::Profile(_),
+                ..
+            })
+        ));
     }
 
     #[test]
-    fn cursor_stays_on_its_row_when_the_system_row_disappears() {
+    fn sign_out_requires_confirmation_and_return_keeps_focus() {
         let mut app = app(Screen::Home);
-        app.cursor = 3;
-        let before = app.selected();
-        app.set_native(Provider::Codex, Native::Email("a@example.com".into()));
-        assert_eq!(app.selected(), before);
+        assert_eq!(app.key(KeyCode::Char('o')), Effect::Stay);
+        assert_eq!(app.key(KeyCode::Esc), Effect::Stay);
+        assert!(app.confirm.is_none());
+        app.key(KeyCode::Char('o'));
+        assert_eq!(
+            app.key(KeyCode::Char('y')),
+            Effect::Exit(Outcome::Logout {
+                provider: Provider::Codex,
+                account: account("b")
+            })
+        );
+        app.key(KeyCode::Char('s'));
+        app.focus_account(Provider::Claude, "old");
+        assert_eq!(app.key(KeyCode::Enter), Effect::Stay);
+        assert_eq!(app.sign_in.unwrap().provider, Provider::Claude);
     }
 
     #[test]
     fn keys_follow_the_keymap() {
         let cases = [
             ("j moves down", KeyCode::Char('j'), 1),
-            ("k wraps to the last row", KeyCode::Char('k'), 4),
-            ("tab switches provider", KeyCode::Tab, 6),
-            ("backtab switches provider", KeyCode::BackTab, 6),
+            ("k wraps to the last row", KeyCode::Char('k'), 3),
+            ("tab switches provider", KeyCode::Tab, 5),
+            ("backtab switches provider", KeyCode::BackTab, 5),
             ("h is not bound", KeyCode::Char('h'), 0),
             ("l is not bound", KeyCode::Char('l'), 0),
         ];
@@ -766,7 +972,7 @@ mod tests {
         let cases = [
             ("enter launches once", KeyCode::Enter),
             ("space sets default", KeyCode::Char(' ')),
-            ("s is unbound", KeyCode::Char('s')),
+            ("s toggles retained profiles", KeyCode::Char('s')),
             ("a adds an account", KeyCode::Char('a')),
             ("lowercase d does nothing", KeyCode::Char('d')),
         ];
@@ -804,18 +1010,18 @@ mod tests {
     }
 
     #[test]
-    fn tab_remembers_each_provider_and_arrows_stay_unbound() {
+    fn tab_and_arrows_remember_each_provider() {
         let mut app = app(Screen::Home);
         app.key(KeyCode::Up);
         let codex = app.selected();
         app.key(KeyCode::Right);
-        assert_eq!(app.selected(), codex);
-        app.key(KeyCode::Tab);
         assert_eq!(app.selected().unwrap().item, Item::Native);
         app.key(KeyCode::Up);
         let claude = app.selected();
         assert_eq!(claude.as_ref().unwrap().item, Item::Active(account("c")));
         app.key(KeyCode::Left);
+        assert_eq!(app.selected(), codex);
+        app.key(KeyCode::Tab);
         assert_eq!(app.selected(), claude);
         app.handle_key(KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT))
             .unwrap();
@@ -953,12 +1159,29 @@ mod tests {
     }
 
     #[test]
-    fn home_shortcuts_reject_rows_without_an_account() {
+    fn native_logout_has_no_skip_promotion_key() {
+        let mut app = app(Screen::Home);
+        app.cursor = 2;
+        app.key(KeyCode::Char('o'));
+        assert_eq!(app.key(KeyCode::Char('l')), Effect::Stay);
+        assert!(app.confirm.is_none());
+    }
+
+    #[test]
+    fn native_logout_requires_explicit_confirmation() {
         let mut app = app(Screen::Home);
         app.cursor = 2;
         assert_eq!(app.selected().unwrap().item, Item::Native);
         assert_eq!(app.key(KeyCode::Char('o')), Effect::Stay);
-        assert!(app.message.is_some());
+        assert!(matches!(app.confirm, Some(Confirmation::SignOutNative(..))));
+        assert_eq!(
+            app.key(KeyCode::Char('y')),
+            Effect::Exit(Outcome::LogoutNative {
+                provider: Provider::Codex,
+                email: "local@example.com".into(),
+                promote: Some(account("b")),
+            })
+        );
         assert_eq!(
             app.key(KeyCode::Char(' ')),
             Effect::SetDefault {
@@ -968,5 +1191,60 @@ mod tests {
             }
         );
         assert_eq!(app.key(KeyCode::Char('q')), Effect::Quit);
+    }
+
+    #[test]
+    fn quota_follows_cursor_without_switching_default() {
+        let mut app = app(Screen::Home);
+        let preview = |app: &App| app.preview_for(&app.sections[0]);
+        assert_eq!(preview(&app), Some(account("b")));
+        app.key(KeyCode::Up);
+        assert_eq!(preview(&app), Some(account("a")));
+        assert_eq!(app.sections[0].effective.as_deref(), Some("b"));
+        app.key(KeyCode::Up);
+        assert!(preview(&app).is_none());
+        assert_eq!(app.key(KeyCode::Char('r')), Effect::Refresh);
+    }
+
+    #[test]
+    fn empty_home_only_offers_sign_in_until_signed_out_profiles_are_requested() {
+        let mut app = App::new(Screen::Home, vec![section(Provider::Codex, &[], None)]);
+        app.set_native(Provider::Codex, Native::SignedOut);
+        assert_eq!(app.entries().len(), 1);
+        assert_eq!(app.selected().unwrap().item, Item::SignIn);
+        app.key(KeyCode::Char('s'));
+        assert_eq!(app.entries().len(), 2);
+        app.key(KeyCode::Up);
+        assert!(matches!(app.selected().unwrap().item, Item::Retained(_)));
+        app.key(KeyCode::Char('s'));
+        assert_eq!(app.selected().unwrap().item, Item::SignIn);
+    }
+
+    #[test]
+    fn cached_launch_resumes_only_after_confirmation_unless_cancelled() {
+        for cancel in [false, true] {
+            let mut app = app(Screen::Home);
+            app.set_native(Provider::Codex, Native::Cached("local@example.com".into()));
+            app.cursor = 2;
+            assert_eq!(
+                app.handle_key(KeyEvent::from(KeyCode::Enter)).unwrap(),
+                Effect::Stay
+            );
+            assert_eq!(app.resume_verified(Provider::Claude), None);
+            if cancel {
+                assert_eq!(
+                    app.handle_key(KeyEvent::from(KeyCode::Esc)).unwrap(),
+                    Effect::Stay
+                );
+            }
+            app.set_native(Provider::Codex, Native::Email("local@example.com".into()));
+            assert_eq!(
+                app.resume_verified(Provider::Codex),
+                (!cancel).then_some(Effect::Exit(Outcome::Run {
+                    provider: Provider::Codex,
+                    target: Target::Native
+                }))
+            );
+        }
     }
 }

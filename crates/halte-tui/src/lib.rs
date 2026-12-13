@@ -12,28 +12,37 @@ use halte_core::provider::Provider;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::cursor::{Hide, Show};
-use ratatui::crossterm::event::{self, Event};
+use ratatui::crossterm::event::{self, Event, KeyCode, KeyModifiers};
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
 use std::io;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 enum Report {
-    Quota(Provider, String, Quota),
+    Quota(Provider, Account, Quota),
     Native(Provider, Native),
 }
 
-pub fn run(screen: Screen) -> io::Result<Option<Outcome>> {
+pub struct Resume {
+    pub provider: Provider,
+    pub id: String,
+    pub message: String,
+}
+
+pub fn run(screen: Screen, resume: Option<Resume>) -> io::Result<Option<Outcome>> {
     let paths = AppPaths::discover()?;
     paths.ensure_directories()?;
     let snapshots = overview(&paths)?;
     let mut app = App::new(screen, sections(&paths, &snapshots, &[]));
+    if let Some(resume) = resume {
+        app.focus_account(resume.provider, &resume.id);
+        app.message = Some((Level::Good, resume.message));
+    }
     let (sender, receiver) = channel();
-    fetch_quota(&app, &sender);
-    fetch_native(&app, &sender);
+
     let mut session = Session::start()?;
     let result = event_loop(&mut session.terminal, &mut app, &paths, &sender, &receiver);
     drop(session);
@@ -84,61 +93,134 @@ fn sections(paths: &AppPaths, snapshots: &[Overview], previous: &[Section]) -> V
     snapshots
         .iter()
         .map(|snapshot| {
-            let kept = previous
-                .iter()
-                .find(|s| s.provider == snapshot.provider && s.effective == snapshot.effective);
-            let cached = match kept {
-                Some(section) => section.cached.clone(),
-                None => Accounts::new(paths, snapshot.provider)
-                    .cached_quota()
-                    .ok()
-                    .flatten()
-                    .map(|c| (usage(c.windows), c.observed)),
-            };
-            let native = previous
-                .iter()
-                .find(|section| section.provider == snapshot.provider)
-                .map(|s| s.native.clone())
-                .unwrap_or_else(|| {
-                    Accounts::new(paths, snapshot.provider)
-                        .cached_system_login()
-                        .map_or(Native::Loading, Native::Email)
-                });
-            let kept = kept.map(|s| s.quota.clone());
+            let old = previous.iter().find(|s| s.provider == snapshot.provider);
             Section {
                 provider: snapshot.provider,
                 active: snapshot.active.iter().map(account).collect(),
                 retained: snapshot.retained.iter().map(account).collect(),
                 effective: snapshot.effective.clone(),
                 auto: snapshot.auto,
-                quota: kept.unwrap_or(Quota::Loading),
-                cached,
-                native,
+                quota: Quota::Loading,
+                cached: None,
+                preview: None,
+                native: old.map(|s| s.native.clone()).unwrap_or_else(|| {
+                    Accounts::new(paths, snapshot.provider)
+                        .cached_system_login()
+                        .map_or(Native::Loading, Native::Cached)
+                }),
             }
         })
         .collect()
 }
 
-fn fetch_quota(app: &App, sender: &Sender<Report>) {
-    for section in app.visible() {
-        if section.quota != Quota::Loading {
-            continue;
+const DEBOUNCE: Duration = Duration::from_millis(400);
+const COOLDOWN: Duration = Duration::from_secs(5);
+
+struct Request {
+    provider: Provider,
+    account: Account,
+    started: Instant,
+    result: Option<Quota>,
+}
+
+#[derive(Default)]
+struct Previews {
+    pending: Vec<(Provider, Instant)>,
+    requests: Vec<Request>,
+}
+
+impl Previews {
+    fn complete(&mut self, app: &mut App, provider: Provider, account: Account, quota: Quota) {
+        if let Some(request) = self
+            .requests
+            .iter_mut()
+            .find(|r| r.provider == provider && r.account == account)
+        {
+            request.result = Some(quota.clone());
         }
-        let id = section.selection_key().to_owned();
-        let (provider, sender) = (section.provider, sender.clone());
-        std::thread::spawn(move || {
-            let quota = match AppPaths::discover().and_then(|p| Accounts::new(&p, provider).quota())
+        if let Some(section) = app
+            .sections
+            .iter_mut()
+            .find(|s| s.provider == provider && s.preview.as_ref() == Some(&account))
+        {
+            section.quota = quota;
+        }
+    }
+
+    fn update(&mut self, app: &mut App, paths: &AppPaths, sender: &Sender<Report>) {
+        let now = Instant::now();
+        self.requests
+            .retain(|r| r.result.is_none() || now.duration_since(r.started) < COOLDOWN);
+        for i in 0..app.sections.len() {
+            if !app
+                .visible()
+                .any(|s| s.provider == app.sections[i].provider)
             {
-                Ok(windows) => Quota::Ready(usage(windows)),
-                Err(error) => Quota::Failed(error.to_string()),
+                continue;
+            }
+            let preview = app.preview_for(&app.sections[i]);
+            let section = &mut app.sections[i];
+            let provider = section.provider;
+            if section.preview != preview {
+                self.pending.retain(|(p, _)| *p != provider);
+                section.preview = preview;
+                section.quota = Quota::Loading;
+                section.cached = None;
+                let Some(account) = &section.preview else {
+                    continue;
+                };
+                section.cached = Accounts::new(paths, provider)
+                    .cached_quota_for(account.profile_id())
+                    .ok()
+                    .flatten()
+                    .map(|c| (usage(c.windows), c.observed));
+                if let Some(request) = self
+                    .requests
+                    .iter()
+                    .find(|r| r.provider == provider && &r.account == account)
+                {
+                    section.quota = request.result.clone().unwrap_or(Quota::Loading);
+                } else {
+                    self.pending.push((provider, now));
+                }
+            }
+            let Some(index) = self
+                .pending
+                .iter()
+                .position(|(p, time)| *p == provider && now.duration_since(*time) >= DEBOUNCE)
+            else {
+                continue;
             };
-            let _ = sender.send(Report::Quota(provider, id, quota));
-        });
+            self.pending.swap_remove(index);
+            let Some(account) = section.preview.clone() else {
+                continue;
+            };
+            self.requests.push(Request {
+                provider,
+                account: account.clone(),
+                started: now,
+                result: None,
+            });
+            let sender = sender.clone();
+            std::thread::spawn(move || {
+                let quota = match AppPaths::discover()
+                    .and_then(|p| Accounts::new(&p, provider).quota_for(account.profile_id()))
+                {
+                    Ok(windows) => Quota::Ready(usage(windows)),
+                    Err(error) => Quota::Failed(error.to_string()),
+                };
+                let _ = sender.send(Report::Quota(provider, account, quota));
+            });
+        }
     }
 }
 
-fn fetch_native(app: &App, sender: &Sender<Report>) {
+fn fetch_native(app: &App, sender: &Sender<Report>, checking: &mut Vec<Provider>) {
     for section in app.visible() {
+        if checking.contains(&section.provider) {
+            continue;
+        }
+        checking.push(section.provider);
         let (provider, sender) = (section.provider, sender.clone());
         std::thread::spawn(move || {
             let lookup =
@@ -153,11 +235,10 @@ fn fetch_native(app: &App, sender: &Sender<Report>) {
     }
 }
 
-fn refresh(app: &mut App, paths: &AppPaths, sender: &Sender<Report>) -> io::Result<()> {
+fn refresh(app: &mut App, paths: &AppPaths) -> io::Result<()> {
     let snapshots = overview(paths)?;
     let updated = sections(paths, &snapshots, &app.sections);
     app.replace_sections(updated);
-    fetch_quota(app, sender);
     Ok(())
 }
 
@@ -168,22 +249,88 @@ fn event_loop(
     sender: &Sender<Report>,
     receiver: &Receiver<Report>,
 ) -> io::Result<Option<Outcome>> {
+    let mut checking = vec![];
+    let mut obsolete = Vec::new();
+    fetch_native(app, sender, &mut checking);
+    let mut previews = Previews::default();
+    let mut last_refresh = None::<Instant>;
     loop {
+        let mut resumed = None;
         for report in receiver.try_iter() {
             match report {
-                Report::Quota(provider, id, quota) => app.set_quota(provider, &id, quota),
-                Report::Native(provider, native) => app.set_native(provider, native),
+                Report::Quota(provider, id, quota) => previews.complete(app, provider, id, quota),
+                Report::Native(provider, native) => {
+                    checking.retain(|p| *p != provider);
+                    if let Some(i) = obsolete.iter().position(|p| *p == provider) {
+                        obsolete.swap_remove(i);
+                        continue;
+                    }
+                    app.set_native(provider, native);
+                    if app.screen == Screen::Home
+                        && provider == Provider::Codex
+                        && let Some(section) = app.section(provider)
+                        && section.native == Native::SignedOut
+                        && let Some(id) = section.effective.as_deref()
+                    {
+                        // Complete the transfer on the event thread so quitting cannot
+                        // terminate a background worker halfway through a move.
+                        match Accounts::new(paths, provider).sync_codex_default(id) {
+                            Ok(Some(email)) => {
+                                app.set_native(provider, Native::Email(email));
+                                refresh(app, paths)?;
+                                app.message =
+                                    Some((Level::Good, "Codex login synchronized".into()));
+                            }
+                            Ok(None) => refresh(app, paths)?,
+                            Err(error) => {
+                                app.message =
+                                    Some((Level::Warn, format!("Codex sync failed: {error}")))
+                            }
+                        }
+                    }
+                    if let Some(effect) = app.resume_verified(provider) {
+                        resumed = Some(effect);
+                    }
+                }
             }
         }
-        terminal.draw(|frame| view::draw(frame, app))?;
-        if !event::poll(Duration::from_millis(200))? {
-            continue;
-        }
-        let Event::Key(key) = event::read()? else {
-            continue;
+        let effect = if let Some(effect) = resumed {
+            effect
+        } else {
+            previews.update(app, paths, sender);
+            let area = terminal.draw(|frame| view::draw(frame, app))?.area;
+            let poll_ms = if checking.is_empty() { 200 } else { 32 };
+            if !event::poll(Duration::from_millis(poll_ms))? {
+                continue;
+            }
+            let Event::Key(key) = event::read()? else {
+                continue;
+            };
+            if view::too_small(area, app) {
+                match (key.code, key.modifiers) {
+                    (KeyCode::Char('q'), _) => return Ok(None),
+                    (KeyCode::Esc, _) | (KeyCode::Char('c'), KeyModifiers::CONTROL) => {}
+                    _ => continue,
+                }
+            }
+            app.handle_key(key)?
         };
-        let (result, exit) = match app.handle_key(key)? {
+        let (result, exit) = match effect {
             Effect::Stay => continue,
+            Effect::Refresh => {
+                if last_refresh.is_some_and(|t| t.elapsed() < COOLDOWN) {
+                    app.message = Some((
+                        Level::Info,
+                        "please wait a few seconds before refreshing".into(),
+                    ));
+                } else {
+                    last_refresh = Some(Instant::now());
+                    refresh(app, paths)?;
+                    fetch_native(app, sender, &mut checking);
+                    app.message = Some((Level::Info, "accounts refreshed".into()));
+                }
+                continue;
+            }
             Effect::Quit => return Ok(None),
             Effect::Exit(outcome) => return Ok(Some(outcome)),
             Effect::SetDefault {
@@ -191,25 +338,64 @@ fn event_loop(
                 target,
                 exit,
             } => {
-                let result = paths
-                    .ensure_directories()
-                    .and_then(|()| {
-                        let accounts = Accounts::new(paths, provider);
-                        match &target {
-                            Target::Native => accounts.select_native(),
-                            Target::Profile(account) => accounts.select(&account.id),
-                        }
+                if let Target::Profile(account) = target {
+                    let progress = match provider {
+                        Provider::Codex => "Switching Codex account…",
+                        Provider::Claude => "Claude · Esc cancel · finish sign-in in your browser",
+                    };
+                    app.message = Some((Level::Info, progress.into()));
+                    terminal.draw(|frame| view::draw(frame, app))?;
+                    let synced = match Accounts::new(paths, provider).select_in_picker(&account.id, || {
+                        event::poll(Duration::ZERO).unwrap_or(false) &&
+                            matches!(event::read(), Ok(Event::Key(key)) if key.code==KeyCode::Esc ||
+                            (key.modifiers==KeyModifiers::CONTROL && key.code==KeyCode::Char('c')))
                     })
-                    .map(|()| Outcome::Done {
-                        summary: format!("{provider} default is now {}", target.label()),
-                        command: format!(
-                            "halte use {provider} {}",
-                            match &target {
-                                Target::Native => "--native",
-                                Target::Profile(account) => &account.email,
-                            }
-                        ),
-                    });
+                    {
+                        Ok(synced) => synced,
+                        Err(e) => {
+                            app.message = Some((Level::Warn, format!("Switch failed · {e}")));
+                            continue;
+                        }
+                    };
+                    let (level, summary) = if synced {
+                        (
+                            Level::Good,
+                            format!("{provider} now uses {}", account.email),
+                        )
+                    } else {
+                        (
+                            Level::Warn,
+                            format!("local CLI unavailable · Halte now uses {}", account.email),
+                        )
+                    };
+                    if exit {
+                        return Ok(Some(Outcome::Done {
+                            summary,
+                            command: format!("halte use {provider} {}", account.email),
+                        }));
+                    }
+                    if synced {
+                        if checking.contains(&provider) && !obsolete.contains(&provider) {
+                            obsolete.push(provider);
+                        }
+                        app.set_native(provider, Native::Email(account.email));
+                    }
+                    refresh(app, paths)?;
+                    if synced {
+                        app.focus_native(provider);
+                    } else {
+                        app.focus_account(provider, &account.id);
+                    }
+                    app.message = Some((level, summary));
+                    continue;
+                }
+                let result =
+                    Accounts::new(paths, provider)
+                        .select_native()
+                        .map(|()| Outcome::Done {
+                            summary: format!("{provider} default is now {}", target.label()),
+                            command: format!("halte use {provider} --native"),
+                        });
                 (result, exit)
             }
             Effect::Remove {
@@ -239,11 +425,44 @@ fn event_loop(
         match result {
             Ok(done) if exit => return Ok(Some(done)),
             Ok(Outcome::Done { summary, .. }) => {
-                refresh(app, paths, sender)?;
+                refresh(app, paths)?;
                 app.message = Some((Level::Good, summary));
             }
             Ok(_) => {}
             Err(error) => app.message = Some((Level::Warn, error.to_string())),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_login_is_selectable_before_provider_responds() -> io::Result<()> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target")
+            .join(format!("picker-cache-{}", std::process::id()));
+        let paths = AppPaths {
+            config: root.join("config"),
+            data: root.join("data"),
+            state: root.join("state"),
+            cache: root.join("cache"),
+        };
+        paths.ensure_directories()?;
+        std::fs::write(paths.active().join("codex.system"), "test@example.com")?;
+        let mut app = App::new(Screen::Home, sections(&paths, &overview(&paths)?, &[]));
+        std::fs::remove_dir_all(root)?;
+        assert_eq!(app.selected().unwrap().item, app::Item::Native);
+        assert_eq!(
+            app.sections[0].native_account().unwrap().email,
+            "test@example.com"
+        );
+        let enter = event::KeyEvent::from(KeyCode::Enter);
+        assert_eq!(app.handle_key(enter)?, Effect::Stay);
+        app.set_native(Provider::Codex, Native::Email("changed@example.com".into()));
+        assert_eq!(app.resume_verified(Provider::Codex), None);
+        assert!(matches!(app.message, Some((Level::Warn, _))));
+        Ok(())
     }
 }

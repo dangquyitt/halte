@@ -160,12 +160,63 @@ impl Provider {
         Ok(Some(email.to_owned()))
     }
 
-    pub(crate) fn logout(self, data: &Path) -> io::Result<()> {
+    pub(crate) fn login_local_claude(
+        self,
+        email: &str,
+        cancelled: Option<&mut dyn FnMut() -> bool>,
+    ) -> io::Result<()> {
+        use std::{
+            process::Stdio,
+            time::{Duration, Instant},
+        };
+        let mut command = self.query_command(None)?;
+        command.args(["auth", "login", "--claudeai", "--email", email]);
+        let status = if let Some(cancelled) = cancelled {
+            let mut child = command
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()?;
+            let deadline = Instant::now() + Duration::from_secs(120);
+            loop {
+                if let Some(status) = child.try_wait()? {
+                    break status;
+                }
+                let cancel = cancelled();
+                if cancel || Instant::now() >= deadline {
+                    let _ = child.kill();
+                    child.wait()?;
+                    return Err(io::Error::other(if cancel {
+                        "Claude sign-in cancelled"
+                    } else {
+                        "Claude sign-in timed out"
+                    }));
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        } else {
+            command.status()?
+        };
+        if !status.success() {
+            return Err(io::Error::other("Claude sign-in did not complete"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn logout(self, data: Option<&Path>) -> io::Result<()> {
         let args: &[&str] = match self {
             Self::Codex => &["logout"],
             Self::Claude => &["auth", "logout"],
         };
-        self.authenticate(data, "logout", args, &[])
+        if let Some(data) = data {
+            return self.authenticate(data, "logout", args, &[]);
+        }
+        // Match native_email's home even when Halte runs inside another profile.
+        let status = self.query_command(None)?.args(args).status()?;
+        if !status.success() {
+            return Err(io::Error::other(format!("{self} logout failed ({status})")));
+        }
+        Ok(())
     }
 
     pub(crate) fn launch(self, data: Option<&Path>, args: &[OsString]) -> io::Result<()> {

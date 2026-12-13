@@ -32,15 +32,26 @@ impl Accounts {
     /// The provider CLI failed, or the answer could not be saved.
     pub fn system_login(&self) -> io::Result<Option<String>> {
         let email = self.provider.native_email()?;
+        self.remember_system_login(email.as_deref())?;
+        Ok(email)
+    }
+
+    pub(crate) fn remember_system_login(&self, email: Option<&str>) -> io::Result<()> {
         let path = self.options.with_extension("system");
-        match &email {
+        if self.cached_system_login().as_deref() != email || email.is_none() {
+            match std::fs::remove_file(self.options.with_extension("quota")) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+        match email {
             Some(email) => crate::storage::save(&path, email)?,
             None => match std::fs::remove_file(&path) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
                 _ => {}
             },
         }
-        Ok(email)
+        Ok(())
     }
 
     /// Collect the profiles and selections of this provider.

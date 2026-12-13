@@ -7,7 +7,7 @@ halte codex resume --last
 halte claude --remote-control
 ```
 
-Halte saves one default per provider across terminals. Changing it affects future Halte launches. Running sessions keep their account, and plain `codex` and `claude` still use your normal environment. No shell setup is required.
+Press **Space** or run `halte use` to choose the account for both Halte and the original CLI. Codex moves file-backed logins between profiles. Claude may open a browser to sign in. Close running clients before switching. No shell setup is required.
 
 **Privacy on Unix** — Managed accounts have separate logins and **share local conversation history and selected settings** with the native CLI. Read [what gets shared](docs/storage.md#shared-history) before using work and personal accounts together.
 
@@ -26,22 +26,25 @@ Run `halte doctor codex` or `halte doctor claude` to check your installation.
 
 ## Pick an account
 
-If you already use the provider’s CLI, choose its system login in `halte`. To add a different account, press **a** or run the login command for your provider and follow the browser prompts.
+If you already use the provider’s CLI, choose its email in `halte`. To add a different account, press **a** or run the login command for your provider and follow the browser prompts. After signing in from the picker, press **Enter** to launch the new account.
 
 ```sh
 halte auth login codex
 halte auth login claude
 ```
 
-The first managed login becomes the default for that provider unless you explicitly selected native mode. Run `halte` to open the picker.
+The first managed login becomes the Halte default unless you explicitly selected native mode. When the local Codex CLI confirms it is signed out, Halte also activates this first default there. Press **Space** to synchronize an existing account. Run `halte` to open the picker.
 
 | In the picker | Action |
 | --- | --- |
 | ↑ / ↓ | Move between accounts |
-| Tab / Shift+Tab | Switch providers |
+| Tab / Shift+Tab or ← / → | Switch providers |
 | Enter | Launch once with the highlighted account |
 | Space | Save it as the default and stay in the picker |
+| r / s | Refresh accounts and quota / toggle signed-out profiles |
 | ? / q | Show shortcuts / quit |
+
+If Codex is signed out and Halte already has a saved Codex default, open `halte`. The picker [synchronizes the login automatically](docs/cli.md#automatic-login-sync).
 
 ## Switch from the command line
 
@@ -50,7 +53,7 @@ Use emails from `halte auth list`. Replace `codex` with `claude` to manage Claud
 ```sh
 halte use codex work@example.com
 halte --account personal@example.com codex resume --last
-halte current codex   # still work@example.com
+halte current codex   # native after a successful switch
 halte use codex --native
 ```
 

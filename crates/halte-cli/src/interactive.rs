@@ -3,7 +3,7 @@ use crate::look::{Look, Tone};
 use halte_core::accounts::{Accounts, Launch};
 use halte_core::paths::AppPaths;
 use halte_core::provider::Provider;
-use halte_tui::{Outcome, Screen, Target};
+use halte_tui::{Outcome, Resume, Screen, Target};
 use std::io::{self, Write};
 
 pub fn screen_for(command: Option<&Command>) -> Option<Screen> {
@@ -63,44 +63,77 @@ fn report(summary: &str, command: &str) -> io::Result<()> {
 }
 
 pub fn run(screen: Screen) -> io::Result<()> {
-    let Some(outcome) = halte_tui::run(screen)? else {
-        return Ok(());
-    };
-    match outcome {
-        Outcome::Done { summary, command } => report(&summary, &command),
-        Outcome::Login { provider, method } => {
-            let paths = AppPaths::discover()?;
-            paths.ensure_directories()?;
-            crate::diagnostics::sign_in_link(provider, method);
-            let profile = Accounts::new(&paths, provider).login(method)?;
-            let flag = match method {
-                halte_core::accounts::SignIn::Browser => "",
-                halte_core::accounts::SignIn::Link => " --link",
-            };
-            report(
-                &format!("signed in to {provider} as {}", profile.email),
-                &format!("halte auth login {provider}{flag}"),
-            )?;
-            let account = halte_tui::Account {
-                id: profile.id,
-                email: profile.email,
-            };
-            launch(provider, &Target::Profile(account))
-        }
-        Outcome::Logout { provider, account } => {
-            let replacement = Accounts::new(&AppPaths::discover()?, provider)
-                .logout_with_replacement(Some(&account.id))?;
-            report(
-                &format!("signed out of {provider} as {}", account.email),
-                &format!("halte auth logout {provider} {}", account.email),
-            )?;
-            if replacement.is_some() {
-                crate::diagnostics::default_changed(provider);
+    let mut resume = None;
+    while let Some(outcome) = halte_tui::run(screen, resume.take())? {
+        match outcome {
+            Outcome::Done { summary, command } => return report(&summary, &command),
+            Outcome::Run { provider, target } => return launch(provider, &target),
+            Outcome::Login { provider, method } => {
+                let paths = AppPaths::discover()?;
+                crate::diagnostics::sign_in_link(provider, method);
+                let profile = Accounts::new(&paths, provider).login(method)?;
+                let message = format!("signed in to {provider} as {}", profile.email);
+                if screen != Screen::Home {
+                    let flag = match method {
+                        halte_core::accounts::SignIn::Browser => " --browser",
+                        halte_core::accounts::SignIn::Link => " --link",
+                    };
+                    return report(&message, &format!("halte auth login {provider}{flag}"));
+                }
+                resume = Some(Resume {
+                    provider,
+                    id: profile.id,
+                    message,
+                });
             }
-            Ok(())
+            Outcome::LogoutNative {
+                provider,
+                email,
+                promote,
+            } => {
+                Accounts::new(&AppPaths::discover()?, provider).logout_native(
+                    &email,
+                    promote.as_ref().map(|a| (a.id.as_str(), a.email.as_str())),
+                )?;
+                let mut message = format!("signed out of {provider} as {email}");
+                if let Some(profile) = promote {
+                    message = format!("{provider} now uses {}", profile.email);
+                }
+                if screen != Screen::Home {
+                    return writeln!(io::stderr().lock(), "✓ {message}");
+                }
+                resume = Some(Resume {
+                    provider,
+                    id: String::new(),
+                    message,
+                });
+            }
+            Outcome::Logout { provider, account } => {
+                let replacement = Accounts::new(&AppPaths::discover()?, provider)
+                    .logout_with_replacement(Some(&account.id))?;
+                let mut message = format!("signed out of {provider} as {}", account.email);
+                if screen != Screen::Home {
+                    report(
+                        &message,
+                        &format!("halte auth logout {provider} {}", account.email),
+                    )?;
+                    if replacement.is_some() {
+                        crate::diagnostics::default_changed(provider);
+                    }
+                    return Ok(());
+                }
+                if let Some(next) = replacement {
+                    message.push_str(&format!(" · default: {}", next.email));
+                }
+                resume = Some(Resume {
+                    provider,
+                    id: account.id,
+                    message,
+                });
+            }
         }
-        Outcome::Run { provider, target } => launch(provider, &target),
     }
+    Ok(())
 }
 
 fn launch(provider: Provider, target: &Target) -> io::Result<()> {
