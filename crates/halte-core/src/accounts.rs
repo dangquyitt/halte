@@ -9,6 +9,17 @@ use crate::provider::Provider;
 use crate::store::{self, Store};
 use std::io;
 
+/// Result of comparing the provider CLI identity with a stored profile.
+#[derive(Debug, PartialEq, Eq)]
+pub enum LoginStatus {
+    /// The reported email matches the selected profile.
+    SignedIn,
+    /// The provider reported no signed-in account.
+    SignedOut,
+    /// The provider reported a different email.
+    Mismatch,
+}
+
 /// Account operations scoped to a single provider.
 pub struct Accounts {
     provider: Provider,
@@ -31,6 +42,26 @@ impl Accounts {
     /// The profile directory, selection or account metadata could not be read.
     pub fn list(&self) -> io::Result<Vec<Profile>> {
         self.store.list(ProfileState::Active)
+    }
+
+    /// Query the selected profile through its CLI. Native mode returns `None`.
+    ///
+    /// A matching email does not establish whether a remote API will accept a token.
+    ///
+    /// # Errors
+    ///
+    /// The selection is invalid or the CLI failed to report an identity or sign-out.
+    pub fn status(&self) -> io::Result<Option<(Profile, LoginStatus)>> {
+        let Some(profile) = self.current()? else {
+            return Ok(None);
+        };
+        let data = self.store.data_dir(&profile)?;
+        let status = match self.provider.signed_in_email(&data)? {
+            None => LoginStatus::SignedOut,
+            Some(email) if email.eq_ignore_ascii_case(&profile.email) => LoginStatus::SignedIn,
+            Some(_) => LoginStatus::Mismatch,
+        };
+        Ok(Some((profile, status)))
     }
 
     /// Read the local selection. Native mode and an absent selection return `None`.

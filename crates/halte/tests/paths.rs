@@ -59,6 +59,10 @@ fn native_layout_and_profile_selection() -> std::io::Result<()> {
     let json: serde_json::Value =
         serde_json::from_slice(&run(&["config", "paths", "--json"])).unwrap();
     assert_eq!(json["data"], data.to_str().unwrap());
+    assert_eq!(
+        run(&["auth", "status", "codex", "--local"]),
+        b"codex\tnative\n"
+    );
     assert_eq!(run(&["auth", "list", "--json"]), b"[]\n");
     assert!(run(&["list"]).is_empty());
     assert!(!home.exists());
