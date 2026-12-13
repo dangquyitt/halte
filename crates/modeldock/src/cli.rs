@@ -41,6 +41,11 @@ pub enum Command {
     /// Launch the selected profile without shell integration
     #[command(after_help = "Examples:\n  modeldock run codex\n  modeldock run claude")]
     Run { provider: Provider },
+    /// Check PATH, provider executables, shell integration and local storage
+    Doctor {
+        /// Check only one provider
+        provider: Option<Provider>,
+    },
     /// Print the ModelDock version
     Version,
 }
