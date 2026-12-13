@@ -1,6 +1,6 @@
 //! Command definitions shared by argument parsing, help and completion generation.
 
-use clap::{Parser, Subcommand};
+use clap::{Args, CommandFactory, Parser, Subcommand};
 use halte_core::provider::Provider;
 use std::ffi::OsString;
 
@@ -13,18 +13,67 @@ use std::ffi::OsString;
         "Run without a command, or leave out a required argument, to choose in the interactive screen.\n\n",
         "Examples:\n",
         "  halte                                  # open the interactive screen\n",
-        "  halte use codex work@example.com       # pin this terminal\n",
-        "  halte use codex --global work@example.com\n",
+        "  halte codex resume --last\n",
+        "  halte claude --remote-control\n",
+        "  halte use codex work@example.com\n",
+        "  halte --account personal@example.com codex\n",
         "  halte current                          # every provider",
     )
 )]
 pub struct Cli {
+    /// Choose a profile for one launch. Place before codex or claude.
+    #[arg(long, value_name = "EMAIL_OR_ID", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    pub account: Option<String>,
     #[command(subcommand)]
     pub command: Option<Command>,
 }
 
+impl Cli {
+    pub fn parse_args(argv: &[OsString]) -> Result<Self, clap::Error> {
+        let mut cli = Self::try_parse_from(argv)?;
+        let message = match &mut cli.command {
+            Some(Command::Codex(forward) | Command::Claude(forward)) => {
+                // Clap consumes a leading "--" before trailing_var_arg takes effect.
+                // The provider owns that separator, just like every following argument.
+                if argv
+                    .iter()
+                    .rev()
+                    .nth(forward.args.len())
+                    .is_some_and(|arg| arg == "--")
+                {
+                    forward.args.insert(0, "--".into());
+                }
+                return Ok(cli);
+            }
+            _ if cli.account.is_some() => "--account requires a codex or claude launch",
+            Some(Command::Quota {
+                record: true,
+                provider,
+                ..
+            }) if *provider != Some(Provider::Claude) => {
+                "use 'halte quota claude --record' to record Claude usage"
+            }
+            _ => return Ok(cli),
+        };
+        Err(Self::command().error(clap::error::ErrorKind::ArgumentConflict, message))
+    }
+}
+
+#[derive(Args)]
+pub struct Forward {
+    /// Arguments passed to the provider, including --help and --version
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    pub args: Vec<OsString>,
+}
+
 #[derive(Subcommand)]
 pub enum Command {
+    /// Launch Codex with its native arguments
+    #[command(disable_help_flag = true)]
+    Codex(Forward),
+    /// Launch Claude Code with its native arguments
+    #[command(disable_help_flag = true)]
+    Claude(Forward),
     /// Sign in, list accounts, check status, sign out or remove profiles
     #[command(
         subcommand,
@@ -36,33 +85,19 @@ pub enum Command {
         )
     )]
     Auth(Auth),
-    /// Choose an account for this terminal or set the global default
-    #[command(after_help = concat!(
-        "Leave out the provider or account in a terminal to choose in the interactive screen.\n",
-        "A terminal pin overrides the global default. Running sessions keep their account.\n",
-        "For ambiguous emails, use the ID from 'halte auth list --ids'.\n\n",
-        "Examples:\n",
-        "  halte use codex work@example.com\n",
-        "  halte use codex --global\n",
-        "  halte use claude --native\n",
-        "  halte use codex --reset\n\n",
-        "Without zsh integration: eval \"$(halte use codex work@example.com)\"",
-    ))]
+    /// Save the default for future Halte launches
+    #[command(
+        after_help = "Examples:\n  halte use codex work@example.com\n  halte use claude --native"
+    )]
     Use {
         provider: Option<Provider>,
         #[arg(value_name = "EMAIL_OR_ID")]
         selector: Option<String>,
-        /// Save the default for all unpinned terminals
-        #[arg(long)]
-        global: bool,
         /// Use the original CLI environment
-        #[arg(long, conflicts_with = "selector")]
+        #[arg(long, requires = "provider", conflicts_with = "selector")]
         native: bool,
-        /// Clear this terminal's pin and follow the global default
-        #[arg(long, conflicts_with_all = ["selector", "native", "global"])]
-        reset: bool,
     },
-    /// Show accounts per provider with '*' on the one in use, or one provider's email
+    /// Show saved defaults for all providers or print one email or native
     #[command(after_help = "Examples:\n  halte current\n  halte current codex")]
     Current {
         /// Print only this provider's selection
@@ -75,17 +110,7 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Integrate Halte into your shell
-    #[command(subcommand, after_help = "Examples:\n  halte shell zsh")]
-    Shell(Shell),
-    /// Launch the selected profile without shell integration
-    #[command(after_help = "Examples:\n  halte run codex\n  halte run claude")]
-    Run {
-        provider: Option<Provider>,
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<OsString>,
-    },
-    /// Check PATH, provider executables, shell integration and local storage
+    /// Check PATH and storage
     Doctor {
         /// Check only one provider
         provider: Option<Provider>,
@@ -95,15 +120,13 @@ pub enum Command {
         #[arg(value_enum)]
         shell: clap_complete::Shell,
     },
-    /// Create codex and claude launchers in a new or empty directory on PATH
-    Shims { directory: std::path::PathBuf },
     /// Report usage limits for the selected profile of each provider
     #[command(after_help = "Examples:\n  halte quota\n  halte quota codex --json")]
     Quota {
         provider: Option<Provider>,
         #[arg(long)]
         json: bool,
-        /// Record Claude Code status line input from a managed session
+        /// Save and print usage from the current Claude status line
         #[arg(long)]
         record: bool,
     },
@@ -148,7 +171,7 @@ pub enum Auth {
         #[arg(value_name = "EMAIL_OR_ID")]
         selector: Option<String>,
     },
-    /// Permanently delete one local profile, including settings and session history
+    /// Permanently delete one profile and its private data
     #[command(after_help = "Examples:\n  halte auth remove codex me@example.com")]
     Remove {
         provider: Option<Provider>,
@@ -200,17 +223,4 @@ pub enum Auth {
         #[arg(long)]
         json: bool,
     },
-}
-
-#[derive(Subcommand)]
-pub enum Shell {
-    /// Print the zsh functions for direct codex and claude launches
-    #[command(
-        after_help = concat!(
-            "Existing aliases and functions take precedence.\n\n",
-            "Examples:\n",
-            "  eval \"$(halte shell zsh)\"",
-        )
-    )]
-    Zsh,
 }

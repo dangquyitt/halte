@@ -1,7 +1,6 @@
 use crate::cli::{Auth, Command};
 use crate::look::{Look, Tone};
-use crate::pin;
-use halte_core::accounts::Accounts;
+use halte_core::accounts::{Accounts, Launch};
 use halte_core::paths::AppPaths;
 use halte_core::provider::Provider;
 use halte_tui::{Outcome, Screen, Target};
@@ -17,10 +16,7 @@ pub fn screen_for(command: Option<&Command>) -> Option<Screen> {
             provider,
             selector: None,
             native: false,
-            reset: false,
-            global,
         } => Some(Screen::Use {
-            global: *global,
             provider: *provider,
         }),
         Command::Auth(Auth::Login { provider: None }) => Some(Screen::Login),
@@ -34,7 +30,6 @@ pub fn screen_for(command: Option<&Command>) -> Option<Screen> {
         }) => Some(Screen::Remove {
             provider: *provider,
         }),
-        Command::Run { provider: None, .. } => Some(Screen::Run { provider: None }),
         _ => None,
     }
 }
@@ -42,11 +37,8 @@ pub fn screen_for(command: Option<&Command>) -> Option<Screen> {
 pub fn usage(screen: Screen) -> &'static str {
     match screen {
         Screen::Home => "run 'halte --help' to see the commands",
-        Screen::Use { global: false, .. } => {
-            "specify a provider and an email, a profile ID, --native or --reset, e.g. 'halte use codex me@example.com'"
-        }
-        Screen::Use { global: true, .. } => {
-            "specify a provider and an email, a profile ID or --native, e.g. 'halte use codex --global me@example.com'"
+        Screen::Use { .. } => {
+            "specify a provider and an email, a profile ID or --native, e.g. 'halte use codex me@example.com'"
         }
         Screen::Login => "specify a provider, e.g. 'halte auth login codex'",
         Screen::Logout { .. } => {
@@ -55,7 +47,6 @@ pub fn usage(screen: Screen) -> &'static str {
         Screen::Remove { .. } => {
             "specify a provider and an email or ID, e.g. 'halte auth remove codex me@example.com'"
         }
-        Screen::Run { .. } => "specify a provider, e.g. 'halte run codex'",
     }
 }
 
@@ -71,20 +62,12 @@ fn report(summary: &str, command: &str) -> io::Result<()> {
     )
 }
 
-fn cli_selector(target: &Target) -> &str {
-    match target {
-        Target::Native => "--native",
-        Target::Profile(account) => &account.email,
-    }
-}
-
-pub fn run(screen: Screen, out: &mut impl Write) -> io::Result<()> {
+pub fn run(screen: Screen) -> io::Result<()> {
     let Some(outcome) = halte_tui::run(screen)? else {
         return Ok(());
     };
     match outcome {
         Outcome::Done { summary, command } => report(&summary, &command),
-        Outcome::Pin { provider, target } => pin_terminal(provider, &target, out),
         Outcome::Login(provider) => {
             let paths = AppPaths::discover()?;
             paths.ensure_directories()?;
@@ -110,63 +93,29 @@ pub fn run(screen: Screen, out: &mut impl Write) -> io::Result<()> {
     }
 }
 
-fn pin_terminal(provider: Provider, target: &Target, out: &mut impl Write) -> io::Result<()> {
-    pin::emit(&pin::export_line(provider, target.selector()), out)?;
-    report(
-        &format!("{provider} in this terminal is now {}", target.label()),
-        &format!("halte use {provider} {}", cli_selector(target)),
-    )?;
-    if !pin::shell_applies() {
-        let look = Look::stderr();
-        writeln!(
-            io::stderr().lock(),
-            "  {}",
-            look.paint(
-                "this shell is unchanged: eval the line above, or add eval \"$(halte shell zsh)\" to ~/.zshrc",
-                Tone::Warn
-            )
-        )?;
-    }
-    Ok(())
-}
-
 fn launch(provider: Provider, target: &Target) -> io::Result<()> {
     let look = Look::stderr();
+    let hint = match target {
+        Target::Native => String::new(),
+        Target::Profile(account) => {
+            format!(" (same as: halte --account {} {provider})", account.email)
+        }
+    };
     writeln!(
         io::stderr().lock(),
-        "{} {} {}",
+        "{} {}{}",
         look.paint("→", Tone::Accent),
         look.paint(
             &format!("launching {provider} as {}", target.label()),
             Tone::Strong
         ),
-        look.paint(
-            &format!(
-                "(same as: halte use {provider} {} && {provider})",
-                cli_selector(target)
-            ),
-            Tone::Dim
-        )
+        look.paint(&hint, Tone::Dim)
     )?;
-    let mut command = std::process::Command::new(std::env::current_exe()?);
-    command
-        .arg("run")
-        .arg(provider.as_str())
-        .env(provider.terminal_key(), target.selector());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        Err(command.exec())
-    }
-    #[cfg(not(unix))]
-    {
-        let status = command.status()?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(io::Error::other(format!("{provider} exited with {status}")))
-        }
-    }
+    let launch = match target {
+        Target::Native => Launch::Native,
+        Target::Profile(account) => Launch::Account(&account.id),
+    };
+    crate::commands::launch(provider, launch, &[])
 }
 
 #[cfg(test)]
@@ -185,25 +134,16 @@ mod tests {
     fn incomplete_commands_open_the_matching_screen() {
         let cases = [
             ("bare", vec![], Some(Screen::Home)),
+            ("use", vec!["use"], Some(Screen::Use { provider: None })),
             (
-                "use",
-                vec!["use"],
+                "use provider",
+                vec!["use", "codex"],
                 Some(Screen::Use {
-                    global: false,
-                    provider: None,
-                }),
-            ),
-            (
-                "use provider global",
-                vec!["use", "codex", "--global"],
-                Some(Screen::Use {
-                    global: true,
                     provider: Some(Provider::Codex),
                 }),
             ),
             ("use complete", vec!["use", "codex", "a@example.com"], None),
             ("use native", vec!["use", "codex", "--native"], None),
-            ("use reset", vec!["use", "claude", "--reset"], None),
             ("login", vec!["auth", "login"], Some(Screen::Login)),
             ("login complete", vec!["auth", "login", "codex"], None),
             (
@@ -224,8 +164,6 @@ mod tests {
                 vec!["auth", "remove", "codex", "a@example.com"],
                 None,
             ),
-            ("run", vec!["run"], Some(Screen::Run { provider: None })),
-            ("run complete", vec!["run", "codex"], None),
             ("read only", vec!["quota"], None),
         ];
         for (name, args, expected) in cases {

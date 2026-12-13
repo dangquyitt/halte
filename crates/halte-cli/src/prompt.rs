@@ -17,7 +17,7 @@ pub fn confirm_removal(provider: Provider, profile: &Profile) -> io::Result<()> 
         return Err(io::Error::other("removal requires a terminal or --yes"));
     }
     let message = format!(
-        "Permanently delete {provider} profile {} ({}) and its local history? [y/N] ",
+        "Permanently delete {provider} profile {} ({}) and its private data? [y/N] ",
         profile.email, profile.id
     );
     match read_answer(&message)?.to_ascii_lowercase().as_str() {

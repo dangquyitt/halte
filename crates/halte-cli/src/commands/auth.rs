@@ -142,7 +142,7 @@ fn list_tree(
                 label: p.email.clone(),
                 selected: p.is_default && !signed_out,
                 tags: if p.is_default && !signed_out {
-                    vec!["global"]
+                    vec!["default"]
                 } else {
                     vec![]
                 },

@@ -1,4 +1,5 @@
 use super::{claude, codex};
+use crate::error::LaunchError;
 use crate::provider::Provider;
 use std::ffi::OsString;
 use std::io;
@@ -6,14 +7,20 @@ use std::path::Path;
 use std::process::Command;
 
 impl Provider {
-    /// Find the installed provider behind any Halte symlink on PATH.
+    /// Find the provider on PATH, skipping links back to this executable.
     pub fn executable(self) -> io::Result<std::path::PathBuf> {
         let exe = std::env::current_exe()?.canonicalize()?;
-        let path = std::env::var_os("PATH").ok_or_else(|| io::Error::other("missing PATH"))?;
+        let path = std::env::var_os("PATH")
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "missing PATH"))?;
+        let mut blocked = false;
         for dir in std::env::split_paths(&path) {
             let candidate = dir.join(self.as_str());
-            let Ok(meta) = candidate.metadata() else {
-                continue;
+            let meta = match candidate.metadata() {
+                Ok(meta) => meta,
+                Err(error) => {
+                    blocked |= error.kind() == io::ErrorKind::PermissionDenied;
+                    continue;
+                }
             };
             if !meta.is_file() {
                 continue;
@@ -22,12 +29,19 @@ impl Provider {
             {
                 use std::os::unix::fs::PermissionsExt;
                 if meta.permissions().mode() & 0o111 == 0 {
+                    blocked = true;
                     continue;
                 }
             }
             if candidate.canonicalize()? != exe {
                 return std::path::absolute(candidate);
             }
+        }
+        if blocked {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!("{self} is not executable on PATH"),
+            ));
         }
         Err(io::Error::new(
             io::ErrorKind::NotFound,
@@ -148,7 +162,7 @@ impl Provider {
     }
 
     pub(crate) fn launch(self, data: Option<&Path>, args: &[OsString]) -> io::Result<()> {
-        let mut cmd = self.command(data)?;
+        let mut cmd = self.command(data).map_err(LaunchError::wrap)?;
         if let Some(data) = data {
             cmd.env("HALTE_PROFILE_DIR", data);
             if self == Provider::Codex && data.join("sessions").is_symlink() {
@@ -166,10 +180,10 @@ impl Provider {
         {
             use std::os::unix::process::CommandExt;
             let error = cmd.exec();
-            Err(io::Error::new(
+            Err(LaunchError::wrap(io::Error::new(
                 error.kind(),
                 format!("could not launch {self}: {error}"),
-            ))
+            )))
         }
         #[cfg(not(unix))]
         if cmd.status()?.success() {

@@ -8,42 +8,6 @@ use std::env;
 use std::io::{self, Write};
 use std::path::Path;
 
-type Check = (Level, String, String);
-
-fn executable(path: &Path) -> bool {
-    let Ok(metadata) = path.metadata() else {
-        return false;
-    };
-    if !metadata.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    true
-}
-
-fn check_path(name: &str, checks: &mut Vec<Check>) -> bool {
-    let path = env::var_os("PATH").unwrap_or_default();
-    let found = env::split_paths(&path)
-        .map(|dir| dir.join(name))
-        .find(|candidate| executable(candidate));
-    if let Some(path) = found {
-        checks.push((Level::Ok, name.to_owned(), path.display().to_string()));
-        true
-    } else {
-        checks.push((
-            Level::Error,
-            name.to_owned(),
-            "executable missing from PATH".to_owned(),
-        ));
-        false
-    }
-}
-
 fn storage_ready(path: &Path) -> io::Result<()> {
     for parent in path.ancestors() {
         match parent.symlink_metadata() {
@@ -65,7 +29,12 @@ pub(super) fn execute(
     out: &mut impl Write,
 ) -> io::Result<()> {
     let mut checks = Vec::new();
-    let mut ok = check_path("halte", &mut checks);
+    let mut ok = true;
+    checks.push((
+        Level::Ok,
+        "halte".into(),
+        env::current_exe()?.display().to_string(),
+    ));
     for path in [
         paths.accounts(),
         paths.active(),
@@ -88,40 +57,12 @@ pub(super) fn execute(
         if filter.is_some_and(|selected| selected != provider) {
             continue;
         }
-        ok &= check_path(provider.as_str(), &mut checks);
-        let marker = format!("HALTE_ZSH_{}", provider.as_str().to_ascii_uppercase());
-        let shim = env::split_paths(&env::var_os("PATH").unwrap_or_default())
-            .map(|dir| dir.join(provider.as_str()))
-            .find(|path| executable(path))
-            .is_some_and(|path| {
-                path.is_symlink()
-                    && path.canonicalize().ok()
-                        == env::current_exe().and_then(|p| p.canonicalize()).ok()
-            });
-        if shim {
-            match provider.executable() {
-                Ok(original) => checks.push((
-                    Level::Ok,
-                    format!("{provider} shim"),
-                    original.display().to_string(),
-                )),
-                Err(e) => {
-                    ok = false;
-                    checks.push((Level::Error, format!("{provider} shim"), e.to_string()));
-                }
+        match provider.executable() {
+            Ok(path) => checks.push((Level::Ok, provider.to_string(), path.display().to_string())),
+            Err(err) => {
+                ok = false;
+                checks.push((Level::Error, provider.to_string(), err.to_string()));
             }
-        } else if env::var(marker).as_deref() == Ok("1") {
-            checks.push((
-                Level::Ok,
-                format!("{provider} zsh"),
-                "integration marker present".to_owned(),
-            ));
-        } else {
-            checks.push((
-                Level::Warn,
-                format!("{provider} zsh"),
-                "run eval \"$(halte shell zsh)\" in zsh".to_owned(),
-            ));
         }
         let accounts = Accounts::new(paths, provider);
         match accounts.check_storage() {
@@ -146,7 +87,6 @@ pub(super) fn execute(
         for (level, name, detail) in &checks {
             let level = match level {
                 Level::Ok => "ok",
-                Level::Warn => "warn",
                 Level::Error => "error",
             };
             writeln!(out, "{level}\t{name}\t{detail}")?;

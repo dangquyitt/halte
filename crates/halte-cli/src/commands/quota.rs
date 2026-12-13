@@ -1,4 +1,4 @@
-use super::{providers, required};
+use super::providers;
 use crate::look::{Look, Tone};
 use crate::pretty;
 use halte_core::accounts::Accounts;
@@ -31,20 +31,20 @@ pub(super) fn execute(
 ) -> io::Result<()> {
     let paths = AppPaths::discover()?;
     if record {
-        let provider = required(
-            filter,
-            "specify a provider, e.g. 'halte quota claude --record'",
-        )?;
-        return Accounts::new(&paths, provider).record_usage(io::stdin().lock());
+        let windows = Accounts::new(&paths, Provider::Claude).record_usage(io::stdin().lock())?;
+        if json {
+            return writeln!(out, "{}", serde_json::to_string(&windows)?);
+        }
+        return write_windows(out, Provider::Claude, &windows);
     }
     let mut reports = Vec::new();
     for provider in providers(filter) {
         let accounts = Accounts::new(&paths, provider);
         let email = accounts.current()?.map(|p| p.email);
-        let windows = match (&email, accounts.quota()) {
-            (_, Ok(windows)) => Ok(windows),
-            (_, Err(error)) if filter.is_some() => return Err(error),
-            (_, Err(error)) => Err(error.to_string()),
+        let windows = match accounts.quota() {
+            Ok(windows) => Ok(windows),
+            Err(error) if filter.is_some() => return Err(error),
+            Err(error) => Err(error.to_string()),
         };
         reports.push(Report {
             provider,
@@ -63,19 +63,7 @@ pub(super) fn execute(
             continue;
         }
         match &report.windows {
-            Ok(windows) => {
-                for w in windows {
-                    writeln!(
-                        out,
-                        "{}\t{}\t{}% used\treset {}",
-                        report.provider,
-                        w.name,
-                        w.used,
-                        w.reset
-                            .map_or_else(|| "unknown".to_string(), |s| s.to_string())
-                    )?;
-                }
-            }
+            Ok(windows) => write_windows(out, report.provider, windows)?,
             Err(message) => {
                 let look = Look::stderr();
                 writeln!(
@@ -86,6 +74,20 @@ pub(super) fn execute(
                 )?;
             }
         }
+    }
+    Ok(())
+}
+
+fn write_windows(out: &mut impl Write, provider: Provider, windows: &[Window]) -> io::Result<()> {
+    for w in windows {
+        writeln!(
+            out,
+            "{provider}\t{}\t{}% used\treset {}",
+            w.name,
+            w.used,
+            w.reset
+                .map_or_else(|| "unknown".to_string(), |s| s.to_string())
+        )?;
     }
     Ok(())
 }

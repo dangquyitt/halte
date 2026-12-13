@@ -97,7 +97,12 @@ impl Accounts {
     }
 
     #[cfg(unix)]
-    fn share_native(&self, profile: &crate::Profile, data: &Path) -> io::Result<()> {
+    fn share_native(
+        &self,
+        profile: &crate::Profile,
+        data: &Path,
+        follow_default: bool,
+    ) -> io::Result<()> {
         // Concurrent terminals may both need to initialize shared links.
         // Bound the wait because login also holds this lock during browser auth.
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
@@ -112,7 +117,13 @@ impl Accounts {
                 result => break result?,
             }
         };
-        if self.current()?.is_none_or(|p| p.id != profile.id) {
+        // Revalidate under the lock in case a launch raced removal or logout.
+        let valid = if follow_default {
+            self.current()?.is_some_and(|p| p.id == profile.id)
+        } else {
+            self.list()?.iter().any(|p| p.id == profile.id)
+        };
+        if !valid {
             return Err(io::Error::other("selection changed; retry the launch"));
         }
         let mut links = Vec::new();
@@ -143,16 +154,21 @@ impl Accounts {
                 ),
             },
         };
-        if conversation
-            && std::env::var_os(self.provider.terminal_key()).is_none()
-            && self.enabled("auto")?
-        {
+        if conversation && self.enabled("auto")? {
             profile = self.choose_available(profile)?;
         }
-        let data = self.store.data_dir(&profile)?;
+        self.prepare_profile(&profile, true).map(Some)
+    }
+
+    pub(crate) fn prepare_profile(
+        &self,
+        profile: &crate::Profile,
+        follow_default: bool,
+    ) -> io::Result<PathBuf> {
+        let data = self.store.data_dir(profile)?;
         #[cfg(unix)]
-        self.share_native(&profile, &data)?;
-        Ok(Some(data))
+        self.share_native(profile, &data, follow_default)?;
+        Ok(data)
     }
 
     pub(crate) fn enabled(&self, option: &str) -> io::Result<bool> {

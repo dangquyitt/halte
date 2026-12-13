@@ -65,7 +65,7 @@ fn native_layout_and_profile_selection() -> std::io::Result<()> {
     assert_eq!(run(&["auth", "list", "--json"]), b"[]\n");
     assert!(run(&["auth", "list"]).is_empty());
     assert!(!home.exists());
-    run(&["use", "--global", "codex", "--native"]);
+    run(&["use", "codex", "--native"]);
     let accounts = data.join("accounts");
     let active = state.join("active");
     for path in [&accounts, &active, &config, &cache] {
@@ -92,14 +92,14 @@ fn native_layout_and_profile_selection() -> std::io::Result<()> {
         .env_clear()
         .env("HOME", &home)
         .env("XDG_DATA_HOME", home.join("custom data"))
-        .args(["use", "--global", "codex", "--native"])
+        .args(["use", "codex", "--native"])
         .output()?;
     assert_eq!(busy.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&busy.stderr).contains("update in progress"));
     assert_eq!(run(&["current", "codex"]), b"me@example.com\n");
-    run(&["use", "--global", "claude", "--native"]);
+    run(&["use", "claude", "--native"]);
     drop(lock);
-    run(&["use", "--global", "codex", "--native"]);
+    run(&["use", "codex", "--native"]);
     assert_eq!(run(&["current", "codex"]), b"native\n");
     fs::remove_dir_all(home)
 }

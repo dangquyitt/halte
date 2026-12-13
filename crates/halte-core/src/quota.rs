@@ -94,8 +94,8 @@ impl Accounts {
         self.enabled("auto")
     }
 
-    /// Record only numeric Claude usage fields, tied to the launching profile.
-    pub fn record_usage(&self, input: impl Read) -> io::Result<()> {
+    /// Save and return usage for the launching Claude profile, independently of the default.
+    pub fn record_usage(&self, input: impl Read) -> io::Result<Vec<Window>> {
         if self.provider != Provider::Claude {
             return Err(io::Error::other("only Claude uses status line input"));
         }
@@ -112,7 +112,7 @@ impl Accounts {
         let input: Value = serde_json::from_reader(input.take(1024 * 1024))
             .map_err(|_| io::Error::other("invalid status line input"))?;
         if input["rate_limits"].is_null() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let windows = windows(&input["rate_limits"], true)?;
         let snapshot = Snapshot {
@@ -120,9 +120,10 @@ impl Accounts {
             windows,
         };
         storage::save(
-            &data.with_file_name("usage.json"),
+            &self.snapshot_path(data),
             &serde_json::to_string(&snapshot)?,
-        )
+        )?;
+        Ok(snapshot.windows)
     }
 
     /// Read the selected managed account's usage. Never infer zero from missing data.

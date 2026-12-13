@@ -13,12 +13,6 @@ pub struct Overview {
     pub retained: Vec<Profile>,
     /// Profile ID the next launch uses, or `None` for native mode.
     pub effective: Option<String>,
-    /// Profile ID of the global default, or `None` for native mode.
-    pub global: Option<String>,
-    /// Whether the environment pins a profile for this terminal.
-    pub pinned: bool,
-    /// Whether the terminal pin points to a profile that no longer exists.
-    pub stale_pin: bool,
     /// Whether managed launches check quota first.
     pub auto: bool,
 }
@@ -31,21 +25,12 @@ impl Accounts {
     /// The store, selection or options could not be read.
     pub fn overview(&self) -> io::Result<Overview> {
         let active = self.list()?;
-        let global = active.iter().find(|p| p.is_default).map(|p| p.id.clone());
-        let pinned = std::env::var_os(self.provider.terminal_key()).is_some();
-        let (effective, stale_pin) = match self.current() {
-            Ok(profile) => (profile.map(|p| p.id), false),
-            Err(_) if pinned => (None, true),
-            Err(error) => return Err(error),
-        };
+        let effective = self.current()?.map(|p| p.id);
         Ok(Overview {
             provider: self.provider,
             retained: self.signed_out()?,
             active,
             effective,
-            global,
-            pinned,
-            stale_pin,
             auto: self.auto_enabled()?,
         })
     }

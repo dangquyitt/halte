@@ -45,3 +45,21 @@ impl From<AccountError> for std::io::Error {
         Self::other(error)
     }
 }
+
+/// Failure to locate or execute a provider, distinct from profile and storage errors.
+#[derive(Debug)]
+pub struct LaunchError(pub(crate) std::io::Error);
+
+impl fmt::Display for LaunchError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl Error for LaunchError {}
+
+impl LaunchError {
+    pub(crate) fn wrap(error: std::io::Error) -> std::io::Error {
+        std::io::Error::new(error.kind(), Self(error))
+    }
+}

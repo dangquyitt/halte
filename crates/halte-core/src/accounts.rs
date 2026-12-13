@@ -6,7 +6,7 @@ pub use crate::store::{ProfileState, list_profiles};
 use crate::error::AccountError;
 use crate::paths::AppPaths;
 use crate::provider::Provider;
-use crate::store::{self, Store};
+use crate::store::Store;
 use std::ffi::OsString;
 use std::io;
 
@@ -19,6 +19,16 @@ pub enum LoginStatus {
     SignedOut,
     /// The provider reported a different email.
     Mismatch,
+}
+
+/// Account selection for one invocation.
+pub enum Launch<'a> {
+    /// Follow the saved selection and automatic switching policy.
+    Default,
+    /// Select a managed profile by ID or email.
+    Account(&'a str),
+    /// Inherit the original environment.
+    Native,
 }
 
 /// Account operations scoped to a single provider.
@@ -95,28 +105,7 @@ impl Accounts {
     ///
     /// The selection is unreadable or points to an unavailable profile.
     pub fn current(&self) -> io::Result<Option<Profile>> {
-        match std::env::var(self.provider.terminal_key()) {
-            Err(std::env::VarError::NotPresent) => self.store.current(),
-            Ok(id) if id == store::NATIVE => Ok(None),
-            Ok(id) => self
-                .list()?
-                .into_iter()
-                .find(|p| p.id == id)
-                .map(Some)
-                .ok_or_else(|| AccountError::Unavailable.into()),
-            Err(_) => Err(AccountError::Unavailable.into()),
-        }
-    }
-
-    /// Resolve a terminal selection without writing the global default.
-    ///
-    /// # Errors
-    ///
-    /// The selector is ambiguous, unknown or missing its data directory.
-    pub fn terminal_id(&self, selector: &str) -> io::Result<String> {
-        let profile = self.resolve(selector)?;
-        self.store.data_dir(&profile)?;
-        Ok(profile.id)
+        self.store.current()
     }
 
     /// Start the official login flow and save a new managed profile.
@@ -186,40 +175,29 @@ impl Accounts {
     /// The selector is unknown or ambiguous, data is missing or the selection cannot be
     /// updated.
     pub fn select(&self, selector: &str) -> io::Result<()> {
-        if selector == store::NATIVE {
-            return self.select_native();
-        }
         let _lock = self.store.lock()?;
         let profile = self.resolve(selector)?;
         self.store.data_dir(&profile)?;
         self.store.select(&profile.id)
     }
 
-    /// Launch the selected managed profile without arguments. On Unix this replaces the process.
-    ///
-    /// # Errors
-    ///
-    /// No managed profile is selected, its data is unavailable or the CLI cannot start.
-    pub fn launch(&self) -> io::Result<()> {
-        self.launch_args(&[])
-    }
-
-    /// Launch a managed account, forwarding arguments without parsing them.
-    pub fn launch_args(&self, args: &[OsString]) -> io::Result<()> {
-        let data = self.launch_data(args)?.ok_or(AccountError::NoSelection)?;
-        self.provider.launch(Some(&data), args)
-    }
-
-    /// Forward arguments unchanged, including non-UTF-8 values.
-    ///
-    /// Native mode inherits the original environment. On Unix a successful
-    /// launch replaces the calling process.
+    /// Run the provider with its saved selection or a one-off override.
+    /// On Unix, success replaces this process with the provider via `exec`.
+    /// Automatic switching can save a new default only for [`Launch::Default`].
+    /// Explicit selections leave the saved default unchanged.
     ///
     /// # Errors
     ///
     /// The selection is invalid, profile data is missing or the CLI cannot start.
-    pub fn dispatch(&self, args: &[OsString]) -> io::Result<()> {
-        let data = self.launch_data(args)?;
+    pub fn launch(&self, target: Launch<'_>, args: &[OsString]) -> io::Result<()> {
+        let data = match target {
+            Launch::Default => self.launch_data(args)?,
+            Launch::Native => None,
+            Launch::Account(selector) => {
+                let profile = self.resolve(selector)?;
+                Some(self.prepare_profile(&profile, false)?)
+            }
+        };
         self.provider.launch(data.as_deref(), args)
     }
 

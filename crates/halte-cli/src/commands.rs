@@ -4,16 +4,16 @@ mod auth;
 mod config;
 mod doctor;
 mod quota;
-mod shims;
 
-use crate::cli::{Cli, Command, Mode, Shell};
+use crate::cli::{Cli, Command, Mode};
 use crate::look::{Look, Tone};
-use crate::{pin, pretty};
+use crate::pretty;
 use clap::CommandFactory;
-use halte_core::accounts::Accounts;
+use halte_core::accounts::{Accounts, Launch};
 use halte_core::overview::{Overview, overview};
 use halte_core::paths::AppPaths;
 use halte_core::provider::Provider;
+use std::ffi::OsString;
 use std::io::{self, Write};
 
 pub fn required<T>(value: Option<T>, usage: &str) -> io::Result<T> {
@@ -27,41 +27,29 @@ pub fn providers(filter: Option<Provider>) -> Vec<Provider> {
     }
 }
 
-pub fn execute(command: Command, out: &mut impl Write) -> io::Result<()> {
+pub fn execute(command: Command, account: Option<&str>, out: &mut impl Write) -> io::Result<()> {
     let look = Look::detect();
+    let target = account.map_or(Launch::Default, Launch::Account);
     match command {
-        Command::Shell(Shell::Zsh) => write!(out, "{}", include_str!("../shell/halte.zsh")),
+        Command::Codex(forward) => launch(Provider::Codex, target, &forward.args),
+        Command::Claude(forward) => launch(Provider::Claude, target, &forward.args),
         Command::Use {
             provider,
             selector,
-            global,
             native,
-            reset,
         } => {
-            let provider = required(
-                provider,
-                "specify a provider, e.g. 'halte use codex me@example.com'",
-            )?;
-            if reset {
-                return pin::emit(&pin::unset_line(provider), out);
-            }
+            let provider = required(provider, "specify a provider")?;
             let paths = AppPaths::discover()?;
+            paths.ensure_directories()?;
             let accounts = Accounts::new(&paths, provider);
-            let selector = if native {
-                "--native".to_owned()
+            if native {
+                accounts.select_native()
             } else {
-                required(selector, "specify an email, a profile ID or --native")?
-            };
-            if global {
-                paths.ensure_directories()?;
-                return accounts.select(&selector);
+                accounts.select(&required(
+                    selector,
+                    "specify an email, a profile ID or --native",
+                )?)
             }
-            let id = if native {
-                selector
-            } else {
-                accounts.terminal_id(&selector)?
-            };
-            pin::emit(&pin::export_line(provider, &id), out)
         }
         Command::Current {
             provider: Some(provider),
@@ -77,14 +65,10 @@ pub fn execute(command: Command, out: &mut impl Write) -> io::Result<()> {
         }
         Command::Completion { shell } => {
             let mut script = Vec::new();
-            clap_complete::generate(shell, &mut Cli::command(), "halte", &mut script);
+            let mut tree = Cli::command();
+            clap_complete::generate(shell, &mut tree, "halte", &mut script);
             out.write_all(&script)
         }
-        Command::Run { provider, args } => {
-            let provider = required(provider, "specify a provider, e.g. 'halte run codex'")?;
-            Accounts::new(&AppPaths::discover()?, provider).launch_args(&args)
-        }
-        Command::Shims { directory } => shims::install(&directory, out),
         Command::Auto {
             provider: Some(provider),
             mode: Some(mode),
@@ -135,30 +119,14 @@ fn current(snapshots: &[Overview], look: Look, out: &mut impl Write) -> io::Resu
             .iter()
             .find(|p| snapshot.effective.as_ref() == Some(&p.id));
         if !look.pretty {
-            let label = if snapshot.stale_pin {
-                "unavailable"
-            } else {
+            writeln!(
+                out,
+                "{provider}\t{}",
                 crate::output::selected_email(selected)
-            };
-            writeln!(out, "{provider}\t{label}")?;
+            )?;
             continue;
         }
-        let note = if snapshot.stale_pin {
-            "terminal pin points to a removed profile"
-        } else {
-            ""
-        };
-        pretty::heading(out, look, provider, note)?;
-        let tags = |is_selected: bool, is_global: bool| {
-            let mut tags = vec![];
-            if is_selected && snapshot.pinned {
-                tags.push("this terminal");
-            }
-            if is_global {
-                tags.push("global");
-            }
-            tags
-        };
+        pretty::heading(out, look, provider, "")?;
         let mut rows: Vec<pretty::TreeRow> = snapshot
             .active
             .iter()
@@ -167,30 +135,26 @@ fn current(snapshots: &[Overview], look: Look, out: &mut impl Write) -> io::Resu
                 pretty::TreeRow {
                     label: p.email.clone(),
                     selected: is_selected,
-                    tags: tags(is_selected, p.is_default),
+                    tags: vec![],
                     detail: None,
                 }
             })
             .collect();
-        let native_selected = snapshot.effective.is_none() && !snapshot.stale_pin;
-        if native_selected || snapshot.global.is_none() {
+        if snapshot.effective.is_none() {
             rows.push(pretty::TreeRow {
                 label: "system login".into(),
-                selected: native_selected,
-                tags: tags(native_selected, snapshot.global.is_none()),
+                selected: true,
+                tags: vec![],
                 detail: None,
             });
         }
         pretty::tree(out, look, &rows)?;
     }
-    if snapshots.iter().any(|s| s.stale_pin) {
-        return Err(halte_core::error::AccountError::Unavailable.into());
-    }
     Ok(())
 }
 
-pub fn dispatch(provider: Provider, args: &[std::ffi::OsString]) -> io::Result<()> {
-    Accounts::new(&AppPaths::discover()?, provider).dispatch(args)
+pub fn launch(provider: Provider, target: Launch<'_>, args: &[OsString]) -> io::Result<()> {
+    Accounts::new(&AppPaths::discover()?, provider).launch(target, args)
 }
 
 #[cfg(test)]
@@ -198,7 +162,7 @@ mod tests {
     use super::*;
     use halte_core::Profile;
 
-    fn snapshot(provider: Provider, pinned: bool) -> Overview {
+    fn snapshot(provider: Provider) -> Overview {
         Overview {
             provider,
             active: vec![
@@ -214,10 +178,7 @@ mod tests {
                 },
             ],
             retained: vec![],
-            effective: Some(if pinned { "2" } else { "1" }.into()),
-            global: Some("1".into()),
-            pinned,
-            stale_pin: false,
+            effective: Some("1".into()),
             auto: false,
         }
     }
@@ -230,10 +191,7 @@ mod tests {
 
     #[test]
     fn current_lists_every_provider() {
-        let snapshots = [
-            snapshot(Provider::Codex, true),
-            snapshot(Provider::Claude, false),
-        ];
+        let snapshots = [snapshot(Provider::Codex), snapshot(Provider::Claude)];
         let pretty = Look {
             pretty: true,
             color: false,
@@ -242,17 +200,17 @@ mod tests {
             (
                 "plain",
                 Look::PLAIN,
-                "codex\ttwo@example.com\nclaude\tone@example.com\n",
+                "codex\tone@example.com\nclaude\tone@example.com\n",
             ),
             (
                 "pretty",
                 pretty,
                 concat!(
                     "codex\n",
-                    "├── ○ one@example.com  global\n",
-                    "└── ● two@example.com  this terminal\n",
+                    "├── ● one@example.com\n",
+                    "└── ○ two@example.com\n",
                     "claude\n",
-                    "├── ● one@example.com  global\n",
+                    "├── ● one@example.com\n",
                     "└── ○ two@example.com\n",
                 ),
             ),
