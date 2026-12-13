@@ -8,6 +8,7 @@ mod prompt;
 
 use clap::{CommandFactory, Parser};
 use cli::Cli;
+use modeldock_core::provider::Provider;
 use std::env;
 use std::io;
 use std::io::IsTerminal;
@@ -15,6 +16,15 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    // Keep provider flags and non-UTF-8 arguments out of ModelDock's parser.
+    if let [mode, name, rest @ ..] = args.as_slice()
+        && mode == "__exec"
+    {
+        let Some(provider) = name.to_str().and_then(|s| s.parse::<Provider>().ok()) else {
+            return ExitCode::from(2);
+        };
+        return finish(commands::dispatch(provider, rest));
+    }
     let argv = std::iter::once("modeldock".into()).chain(cli::normalize(args));
     let cli = Cli::parse_from(argv);
     if let cli::Command::Auth(cli::Auth::Switch {
