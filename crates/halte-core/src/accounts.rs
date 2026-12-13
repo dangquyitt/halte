@@ -6,7 +6,7 @@ pub use crate::store::{ProfileState, list_profiles};
 use crate::error::AccountError;
 use crate::paths::AppPaths;
 use crate::provider::Provider;
-use crate::store::Store;
+use crate::store::{self, Store};
 use std::io;
 
 /// Account operations scoped to a single provider.
@@ -64,5 +64,59 @@ impl Accounts {
             }
             Ok(email)
         })
+    }
+
+    fn resolve(&self, selector: &str) -> io::Result<Profile> {
+        self.resolve_in(selector, ProfileState::Active)
+    }
+
+    fn resolve_in(&self, selector: &str, state: ProfileState) -> io::Result<Profile> {
+        let mut matches = self
+            .store
+            .list(state)?
+            .into_iter()
+            .filter(|p| p.email == selector || p.id == selector);
+        let profile = matches.next().ok_or(AccountError::Unknown)?;
+        if matches.next().is_some() {
+            return Err(AccountError::Ambiguous.into());
+        }
+        Ok(profile)
+    }
+
+    /// Use the original provider environment for future launches.
+    ///
+    /// # Errors
+    ///
+    /// The selection is locked or cannot be written.
+    pub fn select_native(&self) -> io::Result<()> {
+        let _lock = self.store.lock()?;
+        self.store.select_native()
+    }
+
+    /// Select a profile by ID or unique email for future launches.
+    ///
+    /// # Errors
+    ///
+    /// The selector is unknown or ambiguous, data is missing or the selection cannot be
+    /// updated.
+    pub fn select(&self, selector: &str) -> io::Result<()> {
+        if selector == store::NATIVE {
+            return self.select_native();
+        }
+        let _lock = self.store.lock()?;
+        let profile = self.resolve(selector)?;
+        self.store.data_dir(&profile)?;
+        self.store.select(&profile.id)
+    }
+
+    /// Launch the selected managed profile without arguments. On Unix this replaces the process.
+    ///
+    /// # Errors
+    ///
+    /// No managed profile is selected, its data is unavailable or the CLI cannot start.
+    pub fn launch(&self) -> io::Result<()> {
+        let profile = self.current()?.ok_or(AccountError::NoSelection)?;
+        let data = self.store.data_dir(&profile)?;
+        self.provider.launch(Some(&data), &[])
     }
 }

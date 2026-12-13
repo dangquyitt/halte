@@ -1,5 +1,7 @@
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
@@ -57,6 +59,52 @@ fn native_layout_and_profile_selection() -> std::io::Result<()> {
     let json: serde_json::Value =
         serde_json::from_slice(&run(&["config", "paths", "--json"])).unwrap();
     assert_eq!(json["data"], data.to_str().unwrap());
+    assert_eq!(run(&["auth", "list", "--json"]), b"[]\n");
+    assert!(run(&["list"]).is_empty());
     assert!(!home.exists());
-    Ok(())
+    run(&["switch", "codex", "--native"]);
+    let accounts = data.join("accounts");
+    let active = state.join("active");
+    for path in [&accounts, &active, &config, &cache] {
+        assert_eq!(fs::metadata(path)?.permissions().mode() & 0o777, 0o700);
+    }
+
+    for provider in ["codex", "claude"] {
+        fs::create_dir_all(accounts.join(provider).join("me@example.com"))?;
+    }
+    fs::write(active.join("codex"), "me@example.com")?;
+    run(&["config"]);
+    assert_eq!(run(&["list", "claude"]), b"claude\tme@example.com\tfalse\n");
+    assert_eq!(
+        run(&["list"]),
+        b"codex\tme@example.com\ttrue\nclaude\tme@example.com\tfalse\n"
+    );
+    // Hold the same advisory lock as a concurrent Codex login.
+    let lock = fs::File::create(active.join("codex.lock"))?;
+    lock.lock()?;
+    let busy = Command::new(env!("CARGO_BIN_EXE_halte"))
+        .env_clear()
+        .env("HOME", &home)
+        .env("XDG_DATA_HOME", home.join("custom data"))
+        .args(["switch", "codex", "--native"])
+        .output()?;
+    assert_eq!(busy.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&busy.stderr).contains("update in progress"));
+    assert_eq!(run(&["current", "codex"]), b"me@example.com\n");
+    run(&["switch", "claude", "--native"]);
+    drop(lock);
+    run(&["switch", "codex", "--native"]);
+    assert_eq!(run(&["current", "codex"]), b"native\n");
+    fs::remove_dir_all(home)
+}
+
+#[test]
+fn unknown_provider_is_a_usage_error() {
+    let output = Command::new(env!("CARGO_BIN_EXE_halte"))
+        .args(["list", "unknown"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("unsupported provider"));
 }
