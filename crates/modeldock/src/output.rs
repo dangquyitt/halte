@@ -1,6 +1,7 @@
 //! Format account data for TSV and JSON output.
 
 use modeldock_core::Profile;
+use modeldock_core::accounts::LoginStatus;
 use modeldock_core::provider::Provider;
 use serde_json::json;
 use std::io::{self, Write};
@@ -44,6 +45,76 @@ pub fn selected_email(profile: Option<&Profile>) -> &str {
     profile.map_or("native", |p| p.email.as_str())
 }
 
+pub fn status(
+    out: &mut impl Write,
+    rows: &[(Provider, Option<Profile>)],
+    json: bool,
+) -> io::Result<()> {
+    if json {
+        let records: Vec<_> = rows
+            .iter()
+            .map(|(provider, profile)| {
+                json!({
+                    "provider": provider.as_str(),
+                    "email": profile.as_ref().map(|p| &p.email),
+                    "id": profile.as_ref().map(|p| &p.id)
+                })
+            })
+            .collect();
+        return writeln!(out, "{}", serde_json::to_string(&records)?);
+    }
+    for (provider, profile) in rows {
+        writeln!(out, "{provider}\t{}", selected_email(profile.as_ref()))?;
+    }
+    Ok(())
+}
+
+type StatusCheck = (Provider, io::Result<Option<(Profile, LoginStatus)>>);
+
+pub fn live_status(out: &mut impl Write, checks: Vec<StatusCheck>, json: bool) -> io::Result<()> {
+    let mut records = Vec::new();
+    let mut failed = false;
+    for (provider, result) in checks {
+        let (profile, state) = match result {
+            Ok(None) => (None, "native"),
+            Ok(Some((profile, status))) => {
+                failed |= status != LoginStatus::SignedIn;
+                let state = match status {
+                    LoginStatus::SignedIn => "signed_in",
+                    LoginStatus::SignedOut => "signed_out",
+                    LoginStatus::Mismatch => "mismatch",
+                };
+                (Some(profile), state)
+            }
+            Err(error) => {
+                failed = true;
+                writeln!(io::stderr().lock(), "error: {provider}: {error}")?;
+                (None, "unavailable")
+            }
+        };
+        if json {
+            records.push(json!({
+                "provider": provider.as_str(),
+                "email": profile.as_ref().map(|p| &p.email),
+                "id": profile.as_ref().map(|p| &p.id),
+                "status": state
+            }));
+        } else {
+            let email = profile.as_ref().map_or("-", |p| &p.email);
+            writeln!(out, "{provider}\t{email}\t{state}")?;
+        }
+    }
+    if json {
+        writeln!(out, "{}", serde_json::to_string(&records)?)?;
+    }
+    if failed {
+        return Err(io::Error::other(
+            "check the affected profiles with 'modeldock auth list --ids'",
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,6 +139,19 @@ mod tests {
         profiles(&mut out, &rows, ListFormat::Json)?;
         let records: serde_json::Value = serde_json::from_slice(&out)?;
         assert_eq!(records[0]["id"], "abc");
+        Ok(())
+    }
+
+    #[test]
+    fn native_status_has_no_account_identifiers() -> io::Result<()> {
+        let mut out = Vec::new();
+        let rows = [(Provider::Claude, None)];
+        status(&mut out, &rows, false)?;
+        assert_eq!(out, b"claude\tnative\n");
+        out.clear();
+        status(&mut out, &rows, true)?;
+        let value: serde_json::Value = serde_json::from_slice(&out)?;
+        assert_eq!(value, json!([{"provider":"claude","email":null,"id":null}]));
         Ok(())
     }
 }

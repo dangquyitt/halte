@@ -58,6 +58,24 @@ pub(super) fn execute(command: Auth, paths: &AppPaths, out: &mut impl Write) -> 
             };
             output::profiles(out, &rows, format)
         }
+        Auth::Status {
+            provider,
+            json,
+            local,
+        } => {
+            if !local {
+                let checks = providers(&provider)
+                    .iter()
+                    .map(|&provider| (provider, accounts(provider).status()))
+                    .collect::<Vec<_>>();
+                return output::live_status(out, checks, json);
+            }
+            let mut rows = Vec::new();
+            for &provider in providers(&provider) {
+                rows.push((provider, accounts(provider).current()?));
+            }
+            output::status(out, &rows, json)
+        }
     }
 }
 
