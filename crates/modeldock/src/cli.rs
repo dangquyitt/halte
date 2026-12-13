@@ -71,6 +71,19 @@ pub enum Auth {
         #[arg(value_name = "EMAIL_OR_ID")]
         selector: Option<String>,
     },
+    /// Permanently delete one local profile, including settings and session history
+    #[command(after_help = "Examples:\n  modeldock auth remove codex me@example.com")]
+    Remove {
+        provider: Provider,
+        #[arg(value_name = "EMAIL_OR_ID")]
+        selector: String,
+        /// Search only profiles retained after logout
+        #[arg(long)]
+        signed_out: bool,
+        /// Skip the interactive confirmation
+        #[arg(short, long)]
+        yes: bool,
+    },
     /// List profiles as tab-separated provider, email and default status
     #[command(
         after_help = concat!(
