@@ -139,6 +139,15 @@ impl Accounts {
             {
                 return Err(AccountError::Duplicate.into());
             }
+            if self
+                .provider
+                .native_email()
+                .ok()
+                .flatten()
+                .is_some_and(|native| native.eq_ignore_ascii_case(&email))
+            {
+                return Err(AccountError::SystemLogin.into());
+            }
             Ok(email)
         })
     }

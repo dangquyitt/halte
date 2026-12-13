@@ -67,24 +67,14 @@ pub fn execute(command: Command, out: &mut impl Write) -> io::Result<()> {
             Accounts::new(&AppPaths::discover()?, provider).launch_args(&args)
         }
         Command::Shims { directory } => shims::install(&directory, out),
-        Command::Share { provider, mode } | Command::Auto { provider, mode } => {
+        Command::Auto { provider, mode } => {
             let paths = AppPaths::discover()?;
             paths.ensure_directories()?;
-            let accounts = Accounts::new(&paths, provider);
             let enabled = matches!(mode, crate::cli::Mode::On);
-            if matches!(command, Command::Share { .. }) {
-                accounts.share(enabled)?;
-            } else {
-                accounts.auto(enabled)?;
-            }
+            Accounts::new(&paths, provider).auto(enabled)?;
             writeln!(
                 out,
-                "{provider} {} {}",
-                if matches!(command, Command::Share { .. }) {
-                    "sharing"
-                } else {
-                    "auto"
-                },
+                "{provider} auto {}",
                 if enabled { "on" } else { "off" }
             )
         }

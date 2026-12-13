@@ -55,11 +55,7 @@ impl Provider {
         ] {
             command.env_remove(key);
         }
-        let key = match self {
-            Provider::Codex => "CODEX_HOME",
-            Provider::Claude => "CLAUDE_CONFIG_DIR",
-        };
-        command.env(key, data);
+        command.env(self.home_key(), data);
         // Keep authentication in the managed home even if the shared config selects a keyring.
         if self == Provider::Codex && data.join("config.toml").is_symlink() {
             command.args(["-c", r#"cli_auth_credentials_store="file""#]);
@@ -92,7 +88,43 @@ impl Provider {
             .ok_or_else(|| io::Error::other(format!("{self} is signed out")))
     }
 
+    pub(super) fn query_command(self, data: Option<&Path>) -> io::Result<Command> {
+        let mut command = self.command(data)?;
+        match data {
+            Some(data) => {
+                command.current_dir(data);
+            }
+            None => {
+                command.env_remove(self.home_key());
+            }
+        }
+        Ok(command)
+    }
+
+    fn home_key(self) -> &'static str {
+        match self {
+            Provider::Codex => "CODEX_HOME",
+            Provider::Claude => "CLAUDE_CONFIG_DIR",
+        }
+    }
+
     pub(crate) fn signed_in_email(self, data: &Path) -> io::Result<Option<String>> {
+        self.account_email(Some(data))
+    }
+
+    /// Ask the provider CLI which account its default home is signed in to.
+    ///
+    /// The provider's home variable is removed so a managed session still reports the
+    /// original login.
+    ///
+    /// # Errors
+    ///
+    /// The CLI could not start, timed out or returned an unusable answer.
+    pub fn native_email(self) -> io::Result<Option<String>> {
+        self.account_email(None)
+    }
+
+    fn account_email(self, data: Option<&Path>) -> io::Result<Option<String>> {
         let account = match self {
             Self::Codex => codex::read_account(data)?,
             Self::Claude => claude::read_account(data)?,

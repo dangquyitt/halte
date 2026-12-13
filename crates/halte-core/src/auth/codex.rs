@@ -80,14 +80,13 @@ fn exchange(mut input: impl Write, output: impl io::Read, quota: bool) -> io::Re
     Ok(result["account"].take())
 }
 
-pub(super) fn read_account(data: &Path) -> io::Result<Option<Value>> {
+pub(super) fn read_account(data: Option<&Path>) -> io::Result<Option<Value>> {
     query(data, false)
 }
 
-pub(crate) fn query(data: &Path, quota: bool) -> io::Result<Option<Value>> {
-    let mut child = Provider::Codex
-        .command(Some(data))?
-        .current_dir(data)
+pub(crate) fn query(data: Option<&Path>, quota: bool) -> io::Result<Option<Value>> {
+    let mut command = Provider::Codex.query_command(data)?;
+    let mut child = command
         .arg("app-server")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

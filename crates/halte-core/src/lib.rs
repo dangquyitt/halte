@@ -22,6 +22,7 @@
 pub mod accounts;
 mod auth;
 pub mod error;
+pub mod overview;
 pub mod paths;
 mod profile;
 pub mod provider;

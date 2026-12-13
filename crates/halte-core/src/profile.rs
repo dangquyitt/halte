@@ -1,5 +1,5 @@
 /// Local account metadata without provider credentials.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Profile {
     /// Stable directory name. Older profiles may use the email as their ID.
     pub id: String,

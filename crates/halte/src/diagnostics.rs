@@ -25,6 +25,9 @@ fn suggestion(error: &io::Error) -> Option<&'static str> {
         AccountError::Duplicate => {
             "select the existing profile with 'halte use <provider> --global'"
         }
+        AccountError::SystemLogin => {
+            "use it without a profile through 'halte use <provider> --native'"
+        }
         AccountError::Unknown => "run 'halte auth list' or 'halte auth list --signed-out'",
         AccountError::Ambiguous => "use the profile ID from 'halte auth list --ids'",
         AccountError::NoSelection => {
