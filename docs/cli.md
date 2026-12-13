@@ -92,11 +92,20 @@ Without `--signed-out`, removal searches active profiles only. The command asks 
 
 ## Quota and automatic switching
 
-`halte quota [provider] [--json]` reports usage for the current selection. Reset times are Unix seconds. Codex reads limits through its app server. Claude Code requires a recent status line reading from each managed profile.
+`halte quota [provider] [--json]` reports usage for the current selection, including the system login. Reset times are Unix seconds. Codex reads limits through its app server. The interactive screen shows the last reading immediately and refreshes it in the background.
+
+### Claude usage
+
+Claude Code has no public usage API. `halte quota claude` and the interactive screen ask Anthropic's OAuth usage endpoint (`api.anthropic.com/api/oauth/usage`), the one Claude Code's `/usage` view relies on. This endpoint is **undocumented** and may change or stop working. Halte reads the Claude login token for one request and never stores or logs it:
+
+- from `<config dir>/.credentials.json` when it exists, otherwise
+- on macOS from the Keychain item `Claude Code-credentials` for the system login, or `Claude Code-credentials-<first 8 hex digits of sha256(config dir)>` for a Halte profile. macOS asks once whether `security` may read it.
+
+Halte never refreshes the token, because that would rotate the login Claude Code itself uses. An expired token reports "open Claude once" instead. A reading younger than 10 minutes is reused without a request. After a 429 response Halte waits for `Retry-After`, 15 minutes by default, before asking again.
 
 ### Record Claude usage
 
-With `halte` on PATH, merge this field into Claude settings if you have no existing [status line](https://code.claude.com/docs/en/statusline). Launch `halte claude` with a managed account.
+A status line reading counts as fresh too and saves a request. With `halte` on PATH, merge this field into Claude settings if you have no existing [status line](https://code.claude.com/docs/en/statusline). Launch `halte claude` with a managed account.
 
 ```json
 {"statusLine":{"type":"command","command":"halte quota claude --record"}}
@@ -122,7 +131,7 @@ Halte checks the selected managed account on a launch with no arguments or with 
 | Codex | `resume`, `exec`, `fork` |
 | Claude Code | `--continue`, `-c`, `--resume`, `-r`, `--print`, `-p` |
 
-If a window reaches 100%, Halte checks other active profiles in email order. It **saves a new default** when it finds a verified account with available quota in every reported window. Without enough evidence it keeps the selection. Use `--account` to pin a conversation to a specific account. Halte never interrupts or retries a running session.
+Switching never makes network requests for Claude. It uses only readings younger than 15 minutes, from either source. If a window reaches 100%, Halte checks other active profiles in email order. It **saves a new default** when it finds a verified account with available quota in every reported window. Without enough evidence it keeps the selection. Use `--account` to pin a conversation to a specific account. Halte never interrupts or retries a running session.
 
 ## Diagnostics and completion
 

@@ -144,7 +144,6 @@ pub struct Usage {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Quota {
-    Hidden,
     Loading,
     Ready(Vec<Usage>),
     Failed(String),
@@ -608,7 +607,7 @@ mod tests {
             retained: vec![account("old")],
             effective: effective.map(Into::into),
             auto: false,
-            quota: Quota::Hidden,
+            quota: Quota::Loading,
             cached: None,
             native: Native::Unknown,
         }

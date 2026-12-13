@@ -390,12 +390,8 @@ fn quota_lines(section: &Section, width: u16) -> Vec<Line<'static>> {
     let usage = match (&section.quota, &section.cached) {
         (Quota::Loading | Quota::Failed(_), Some((usage, _))) => usage,
         (Quota::Ready(usage), _) => usage,
-        (Quota::Hidden, _) => return note("recorded only for Halte profiles"),
         (Quota::Loading, None) => return note("checking…"),
-        (Quota::Failed(message), None) if message.contains("no usage") => {
-            return note("no usage recorded yet");
-        }
-        (Quota::Failed(_), None) => return note("unavailable right now"),
+        (Quota::Failed(message), None) => return note(failure_note(message)),
     };
     let now = now();
     let resets: Vec<String> = usage.iter().map(|u| until(u.reset, now)).collect();
@@ -405,6 +401,28 @@ fn quota_lines(section: &Section, width: u16) -> Vec<Line<'static>> {
         .zip(resets)
         .map(|(u, reset)| usage_line(u, reset, column, width))
         .collect()
+}
+
+pub fn failure_note(message: &str) -> &'static str {
+    if message.contains("no usage") {
+        "no usage yet · enable status line recording"
+    } else if message.contains("stale") {
+        "no update for 15+ min · check status line"
+    } else if message.contains("limiting usage checks") {
+        "rate limited by Anthropic · retrying later"
+    } else if message.contains("expired") {
+        "login token expired · open Claude once"
+    } else if message.contains("rejected") || message.contains("sign in") {
+        "sign in to Claude again"
+    } else if message.contains("Keychain") {
+        "Keychain access denied"
+    } else if message.contains("reach Anthropic") {
+        "offline · could not reach Anthropic"
+    } else if message.contains("signed out") {
+        "signed out"
+    } else {
+        "unavailable right now"
+    }
 }
 
 fn usage_line(usage: &Usage, reset: String, column: usize, width: u16) -> Line<'static> {
@@ -570,7 +588,11 @@ mod tests {
                         reset: None,
                     }]),
                 ),
-                section(Provider::Claude, &[], Quota::Hidden),
+                section(
+                    Provider::Claude,
+                    &[],
+                    Quota::Failed("the Claude login token expired".into()),
+                ),
             ],
         )
     }
@@ -605,7 +627,7 @@ mod tests {
         assert!(text.contains("system"), "{text}");
         assert!(text.contains("5-hour"), "{text}");
         assert!(text.contains("50%"), "{text}");
-        assert!(text.contains("recorded only for Halte profiles"), "{text}");
+        assert!(text.contains("login token expired"), "{text}");
         assert!(text.contains("○ me@example.com"), "{text}");
         assert!(text.contains("space set default"), "{text}");
         assert!(text.contains("? more"), "{text}");
@@ -701,6 +723,40 @@ mod tests {
         ];
         for (name, text, room, expected) in cases {
             assert_eq!(shorten(text, room), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn quota_failures_explain_the_cause() {
+        let cases = [
+            (
+                "never recorded",
+                "no usage yet; configure halte quota claude --record",
+                "status line recording",
+            ),
+            (
+                "rate limited",
+                "Anthropic is limiting usage checks; next try in 15m",
+                "rate limited",
+            ),
+            (
+                "expired",
+                "the Claude login token expired; open Claude once to refresh it",
+                "open Claude",
+            ),
+            (
+                "keychain",
+                "no Claude login in the Keychain, or access was denied",
+                "Keychain",
+            ),
+            (
+                "timeout",
+                "timed out waiting for the Codex account",
+                "unavailable right now",
+            ),
+        ];
+        for (name, message, expected) in cases {
+            assert!(failure_note(message).contains(expected), "{name}");
         }
     }
 
