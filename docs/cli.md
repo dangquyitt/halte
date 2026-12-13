@@ -36,7 +36,7 @@ Run `halte` in a terminal. The cursor (`▸`) and saved default (`●`) can poin
 | Tab / Shift+Tab | Switch to the next / previous provider and restore its highlighted row |
 | Enter | Launch the highlighted account once on the home screen, or perform the current screen’s action |
 | Space | Save the highlighted account as Halte’s default and stay in the menu |
-| a | Add an account: choose a browser on this computer or a link for someone else |
+| a | Add an account: choose a browser on this computer or a link for someone else, then launch the provider with it |
 | o | Sign out |
 | D or Delete | Remove the profile (asks y/N) |
 | ? | Show all keys |
