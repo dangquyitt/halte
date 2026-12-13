@@ -80,7 +80,12 @@ pub fn run(screen: Screen) -> io::Result<()> {
             report(
                 &format!("signed in to {provider} as {}", profile.email),
                 &format!("halte auth login {provider}{flag}"),
-            )
+            )?;
+            let account = halte_tui::Account {
+                id: profile.id,
+                email: profile.email,
+            };
+            launch(provider, &Target::Profile(account))
         }
         Outcome::Logout { provider, account } => {
             let replacement = Accounts::new(&AppPaths::discover()?, provider)
