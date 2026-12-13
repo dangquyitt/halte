@@ -1,0 +1,66 @@
+#![cfg(any(target_os = "macos", target_os = "linux"))]
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::process::Command;
+
+#[test]
+fn isolated_subscription_logins() {
+    let root = std::env::current_dir()
+        .unwrap()
+        .join(format!("../../target/login-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    for provider in ["codex", "claude"] {
+        let path = root.join(provider);
+        fs::write(&path, include_str!("fixtures/provider.sh")).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let run = |args: &[&str], email: &str, ok: bool| {
+        let out = Command::new(env!("CARGO_BIN_EXE_modeldock"))
+            .env_clear()
+            .env("HOME", &root)
+            .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+            .env("EMAIL", email)
+            .env("OPENAI_API_KEY", "ignore")
+            .env("ANTHROPIC_API_KEY", "ignore")
+            .env("CLAUDE_CODE_OAUTH_TOKEN", "ignore")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.success(),
+            ok,
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(!String::from_utf8_lossy(&out.stderr).contains("sensitive provider response"));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    run(&["auth", "login", "codex"], "cancel", false);
+    run(&["auth", "login", "claude"], "", false);
+    assert!(run(&["auth", "list"], "", true).is_empty());
+    run(&["auth", "login", "codex"], "a@example.com", true);
+    run(&["auth", "login", "codex"], "b@example.com", true);
+    run(&["auth", "login", "claude"], "a@example.com", true);
+    assert_eq!(
+        run(&["auth", "list"], "", true),
+        "codex\ta@example.com\ttrue\ncodex\tb@example.com\tfalse\nclaude\ta@example.com\ttrue\n"
+    );
+    let list: serde_json::Value =
+        serde_json::from_str(&run(&["auth", "list", "codex", "--json"], "", true)).unwrap();
+    assert_eq!(list.as_array().unwrap().len(), 2);
+    let paths: serde_json::Value =
+        serde_json::from_str(&run(&["config", "paths", "--json"], "", true)).unwrap();
+    let accounts = std::path::Path::new(paths["data"].as_str().unwrap()).join("accounts");
+    let before = run(&["auth", "list", "--json"], "", true);
+    for provider in ["codex", "claude"] {
+        let dir = accounts.join(provider);
+        let count = fs::read_dir(&dir).unwrap().count();
+        for email in ["a@example.com", "A@example.com"] {
+            assert!(run(&["auth", "login", provider], email, false).is_empty());
+        }
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), count);
+    }
+    assert_eq!(run(&["auth", "list", "--json"], "", true), before);
+    fs::remove_dir_all(root).unwrap();
+}
