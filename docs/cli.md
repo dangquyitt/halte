@@ -111,7 +111,7 @@ halte auth list
 halte current codex
 ```
 
-For persistent use, install the binary with `cargo install --locked --path crates/halte`. Ensure Cargo's bin directory is on PATH, then put `eval "$(halte shell zsh)"` at the end of ~/.zshrc. Open a new terminal or run the line in each existing shell. Remove that line and restart zsh to uninstall the integration.
+For persistent use, install the binary with `cargo install --locked --path crates/halte-cli`. Ensure Cargo's bin directory is on PATH, then put `eval "$(halte shell zsh)"` at the end of ~/.zshrc. Open a new terminal or run the line in each existing shell. Remove that line and restart zsh to uninstall the integration.
 
 ### Check the environment and enable completion
 

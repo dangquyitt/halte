@@ -598,7 +598,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "halte"
+name = "halte-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
