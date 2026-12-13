@@ -13,7 +13,7 @@ fn zsh_launches_follow_switches_without_touching_the_parent_shell() {
         .unwrap()
         .join(format!("../../target/shell test {}", std::process::id()));
     fs::create_dir_all(&home).unwrap();
-    symlink(env!("CARGO_BIN_EXE_modeldock"), home.join("modeldock")).unwrap();
+    symlink(env!("CARGO_BIN_EXE_mdk"), home.join("mdk")).unwrap();
     for name in ["codex", "claude"] {
         let path = home.join(name);
         fs::write(
@@ -41,29 +41,50 @@ echo
             "-c",
             r#"
 set -eu
-eval "$(modeldock shell zsh)"
+eval "$(mdk shell zsh)"
 [[ "$(codex)" == native ]]
 [[ "$MODELDOCK_ZSH_CODEX" == 1 && "$MODELDOCK_ZSH_CLAUDE" == 1 ]]
-modeldock doctor | grep -q 'integration marker present'
-data=$(modeldock config | awk -F '\t' '$1=="data" {print $2}')
+mdk doctor | grep -q 'integration marker present'
+data=$(mdk config | awk -F '\t' '$1=="data" {print $2}')
 for account in codex/one@example.com codex/two@example.com claude/one@example.com; do
     mkdir -p "$data/accounts/$account/data"
     echo "$account" > "$data/accounts/$account/data/account"
 done
-modeldock switch codex one@example.com
-modeldock switch claude one@example.com
+mdk use codex --global one@example.com
+mdk use claude --global one@example.com
 [[ "$(codex --help 'hello world' '*')" == 'codex/one@example.com|--help|hello world|*' ]]
-/bin/zsh -fc 'modeldock auth switch codex two@example.com'
-[[ "$(modeldock auth current codex)" == two@example.com ]]
+/bin/zsh -fc 'mdk use codex --global two@example.com'
+[[ "$(mdk current codex)" == two@example.com ]]
 [[ "$(codex)" == codex/two@example.com ]]
 [[ "$(claude --version)" == 'claude/one@example.com|--version' ]]
+mdk use codex one@example.com
+[[ "$(mdk current codex)" == one@example.com ]]
+[[ "$(codex)" == codex/one@example.com ]]
+[[ "$(env -u MODELDOCK_CODEX_PROFILE mdk current codex)" == two@example.com ]]
+if mdk use codex missing@example.com; then exit 16; fi
+[[ "$(codex)" == codex/one@example.com ]]
+mdk use claude --native
+[[ "$(claude)" == native && "$(codex)" == codex/one@example.com ]]
+mdk use claude --reset
+[[ "$(claude)" == claude/one@example.com ]]
+mdk use codex --global --native
+[[ "$(codex)" == codex/one@example.com ]]
+mdk use codex --reset
+[[ "$(codex)" == native ]]
+mdk use codex one@example.com
+mdk use codex two@example.com --global
+[[ "$(mdk current codex)" == one@example.com ]]
+[[ "$(env -u MODELDOCK_CODEX_PROFILE mdk current codex)" == two@example.com ]]
+mdk use codex --reset
+[[ "$(mdk current codex)" == two@example.com ]]
+if MODELDOCK_CODEX_PROFILE=stale codex; then exit 17; fi
 if codex fail; then exit 11; else [[ $? == 37 ]]; fi
-state=$(modeldock config | awk -F '\t' '$1=="state" {print $2}')
+state=$(mdk config | awk -F '\t' '$1=="state" {print $2}')
 echo '../invalid@example.com' > "$state/active/codex"
 if codex; then exit 14; fi
-if modeldock switch codex missing@example.com; then exit 15; fi
+if mdk use codex --global missing@example.com; then exit 15; fi
 [[ "$OPENAI_API_KEY" == ignore && -z "${CODEX_HOME:-}" ]]
-modeldock switch codex --native
+mdk use codex --global --native
 [[ "$(codex)" == native ]]
 [[ "$(claude)" == claude/one@example.com ]]
 "#,

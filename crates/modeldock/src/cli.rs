@@ -6,43 +6,76 @@ use std::ffi::OsString;
 
 #[derive(Parser)]
 #[command(
-    name = "modeldock",
+    name = "mdk",
     version,
     about = "Manage Codex and Claude Code accounts",
     after_help = concat!(
         "Examples:\n",
-        "  modeldock auth login codex\n",
-        "  modeldock auth status\n",
-        "  modeldock config paths\n",
-        "  modeldock help auth switch",
+        "  mdk auth login codex\n",
+        "  mdk use                 # choose for this terminal\n",
+        "  mdk use --global        # choose the global default\n",
+        "  mdk current codex       # check this terminal",
     )
 )]
 pub struct Cli {
     #[command(subcommand)]
-    pub command: Command,
+    pub command: Option<Command>,
 }
 
 #[derive(Subcommand)]
 pub enum Command {
-    /// Manage subscription logins and account selection
+    /// Sign in, list accounts, check status, sign out or remove profiles
     #[command(
         subcommand,
         after_help = concat!(
             "Providers: codex, claude\n\n",
             "Examples:\n",
-            "  modeldock auth list --ids\n",
-            "  modeldock auth switch codex me@example.com",
+            "  mdk auth list --ids\n",
+            "  mdk auth status codex",
         )
     )]
     Auth(Auth),
-    /// Inspect local configuration
-    #[command(subcommand, after_help = "Examples:\n  modeldock config paths")]
-    Config(Config),
+    /// Choose an account for this terminal or set the global default
+    #[command(after_help = concat!(
+        "Omit the provider or account to choose with ↑/↓ and Enter. Esc cancels.\n",
+        "A terminal pin overrides the global default. Running sessions keep their account.\n",
+        "For ambiguous emails, use the ID from 'mdk auth list --ids'.\n\n",
+        "Examples:\n",
+        "  mdk use codex work@example.com\n",
+        "  mdk use codex --global\n",
+        "  mdk use claude --native\n",
+        "  mdk use codex --reset\n\n",
+        "Without zsh integration: eval \"$(mdk use codex work@example.com)\"",
+    ))]
+    Use {
+        provider: Option<Provider>,
+        #[arg(value_name = "EMAIL_OR_ID")]
+        selector: Option<String>,
+        /// Save the default for all unpinned terminals
+        #[arg(long)]
+        global: bool,
+        /// Use the original CLI environment
+        #[arg(long, conflicts_with = "selector")]
+        native: bool,
+        /// Clear this terminal's pin and follow the global default
+        #[arg(long, conflicts_with_all = ["selector", "native", "global"])]
+        reset: bool,
+    },
+    /// Print the effective email in this terminal or 'native' for one provider
+    #[command(after_help = "Examples:\n  mdk current codex")]
+    Current { provider: Provider },
+    /// Print storage directories without creating them
+    #[command(after_help = "Examples:\n  mdk config\n  mdk config --json")]
+    Config {
+        /// Print a JSON object keyed by directory type
+        #[arg(long)]
+        json: bool,
+    },
     /// Integrate ModelDock into your shell
-    #[command(subcommand, after_help = "Examples:\n  modeldock shell zsh")]
+    #[command(subcommand, after_help = "Examples:\n  mdk shell zsh")]
     Shell(Shell),
     /// Launch the selected profile without shell integration
-    #[command(after_help = "Examples:\n  modeldock run codex\n  modeldock run claude")]
+    #[command(after_help = "Examples:\n  mdk run codex\n  mdk run claude")]
     Run {
         provider: Provider,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -73,8 +106,6 @@ pub enum Command {
     },
     /// Check quota before launching and select a verified alternative if exhausted
     Auto { provider: Provider, mode: Mode },
-    /// Print the ModelDock version
-    Version,
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -90,18 +121,18 @@ pub enum Auth {
         after_help = concat!(
             "The first login selects the profile unless native mode is explicit.\n\n",
             "Examples:\n",
-            "  modeldock auth login codex\n",
-            "  modeldock auth login claude",
+            "  mdk auth login          # choose a provider\n",
+            "  mdk auth login claude",
         )
     )]
-    Login { provider: Provider },
+    Login { provider: Option<Provider> },
     /// Sign out the specified profile or the selected one. Keep session files.
     #[command(
         after_help = concat!(
             "If you sign out the default, the first remaining profile becomes active.\n\n",
             "Examples:\n",
-            "  modeldock auth logout codex\n",
-            "  modeldock auth logout claude me@example.com",
+            "  mdk auth logout codex\n",
+            "  mdk auth logout claude me@example.com",
         )
     )]
     Logout {
@@ -110,7 +141,7 @@ pub enum Auth {
         selector: Option<String>,
     },
     /// Permanently delete one local profile, including settings and session history
-    #[command(after_help = "Examples:\n  modeldock auth remove codex me@example.com")]
+    #[command(after_help = "Examples:\n  mdk auth remove codex me@example.com")]
     Remove {
         provider: Provider,
         #[arg(value_name = "EMAIL_OR_ID")]
@@ -126,9 +157,9 @@ pub enum Auth {
     #[command(
         after_help = concat!(
             "Examples:\n",
-            "  modeldock auth list\n",
-            "  modeldock auth list codex --ids\n",
-            "  modeldock auth list --json",
+            "  mdk auth list\n",
+            "  mdk auth list codex --ids\n",
+            "  mdk auth list --json",
         )
     )]
     List {
@@ -143,16 +174,13 @@ pub enum Auth {
         #[arg(long)]
         json: bool,
     },
-    /// Print the selected email or 'native' for one provider
-    #[command(after_help = "Examples:\n  modeldock auth current codex")]
-    Current { provider: Provider },
     /// Check the selected managed identity through each provider CLI
     #[command(
         after_help = concat!(
             "Native mode is skipped. Use --local for the original selection-only format.\n\n",
             "Examples:\n",
-            "  modeldock auth status\n",
-            "  modeldock auth status claude --json",
+            "  mdk auth status\n",
+            "  mdk auth status claude --json",
         )
     )]
     Status {
@@ -161,36 +189,6 @@ pub enum Auth {
         #[arg(long)]
         local: bool,
         /// Print a JSON array with null email and ID in native mode
-        #[arg(long)]
-        json: bool,
-    },
-    /// Select an account for future launches in integrated shells
-    #[command(
-        after_help = concat!(
-            "Use the ID from 'modeldock auth list --ids' for ambiguous emails.\n",
-            "Omit the selector in a terminal to choose from a numbered list.\n",
-            "Existing sessions keep their original account.\n\n",
-            "Examples:\n",
-            "  modeldock auth switch codex me@example.com\n",
-            "  modeldock auth switch claude --native",
-        )
-    )]
-    Switch {
-        provider: Provider,
-        #[arg(value_name = "EMAIL_OR_ID")]
-        selector: Option<String>,
-        /// Return to the original provider configuration
-        #[arg(long, conflicts_with = "selector")]
-        native: bool,
-    },
-}
-
-#[derive(Subcommand)]
-pub enum Config {
-    /// Print storage directories without creating them
-    #[command(after_help = "Examples:\n  modeldock config paths\n  modeldock config paths --json")]
-    Paths {
-        /// Print a JSON object keyed by directory type
         #[arg(long)]
         json: bool,
     },
@@ -203,23 +201,8 @@ pub enum Shell {
         after_help = concat!(
             "Existing aliases and functions take precedence.\n\n",
             "Examples:\n",
-            "  eval \"$(modeldock shell zsh)\"",
+            "  eval \"$(mdk shell zsh)\"",
         )
     )]
     Zsh,
-}
-
-// Keep older scripts working without duplicating subcommand definitions.
-pub fn normalize(mut args: Vec<OsString>) -> Vec<OsString> {
-    let topic = usize::from(args.first().is_some_and(|s| s == "help"));
-    match args.get(topic).and_then(|arg| arg.to_str()) {
-        Some("login" | "logout" | "list" | "switch" | "current") => {
-            args.insert(topic, "auth".into());
-        }
-        Some("config") if args.len() == 1 => args.push("paths".into()),
-        Some("auth" | "shell") if args.len() == 1 => args.push("--help".into()),
-        None if args.is_empty() => args.push("--help".into()),
-        _ => {}
-    }
-    args
 }

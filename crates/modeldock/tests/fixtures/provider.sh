@@ -40,7 +40,7 @@ case "$*" in
   config) cat "$dir/config.toml";;
   "resume --last") cat "$dir/sessions/chat" "$dir/email";;
   "--continue") cat "$dir/projects/chat" "$dir/email";;
-  "report "*) printf '{"rate_limits":{"five_hour":{"used_percentage":%s}}}' "$2" | modeldock quota claude --record;;
+  "report "*) printf '{"rate_limits":{"five_hour":{"used_percentage":%s}}}' "$2" | mdk quota claude --record;;
   "") cat "$dir/email";;
   *) exit 8;;
 esac

@@ -1,7 +1,7 @@
 use std::process::{Command, Output};
 
 fn cli(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_modeldock"))
+    Command::new(env!("CARGO_BIN_EXE_mdk"))
         .env_clear()
         .env("PATH", "")
         .args(args)
@@ -26,32 +26,34 @@ fn overview_and_command_help_are_consistent() {
         assert!(overview.contains(group));
         assert!(help(&[group, "--help"]).contains("Examples"));
     }
-    for action in ["login", "logout", "list", "switch", "current", "status"] {
+    for action in ["login", "logout", "list", "remove", "status"] {
         let page = help(&["help", "auth", action]);
-        assert!(page.contains(&format!("modeldock auth {action}")));
+        assert!(page.contains(&format!("mdk auth {action}")));
         assert!(page.contains("Examples"));
         for flag in ["-h", "--help"] {
             assert_eq!(help(&["auth", action, flag]), page);
         }
-        if action != "status" {
-            assert_eq!(help(&["help", action]), page);
-        }
     }
-    assert_eq!(help(&["version"]), help(&["--version"]));
-    assert_eq!(help(&["config"]), help(&["config", "paths"]));
-    assert_eq!(
-        help(&["logout", "codex", "--help"]),
-        help(&["help", "logout"])
-    );
+    for action in ["use", "current"] {
+        let page = help(&["help", action]);
+        assert!(page.contains(&format!("mdk {action}")));
+        assert_eq!(help(&[action, "--help"]), page);
+    }
+    assert!(help(&["--version"]).starts_with("mdk "));
 }
 
 #[test]
 fn invalid_help_and_missing_arguments_use_stderr() {
     for args in [
         &["help", "unknown"][..],
-        &["auth", "switch", "codex"],
-        &["login"],
-        &["auth", "switch", "codex", "me@example.com", "--native"],
+        &["use", "--global", "codex"],
+        &["use"],
+        &["use", "codex"],
+        &["use", "--global"],
+        &["use", "codex", "--global", "--reset"],
+        &["auth", "login"],
+        &["use", "claude", "--reset", "--native"],
+        &["use", "--global", "codex", "me@example.com", "--native"],
     ] {
         let output = cli(args);
         assert_eq!(output.status.code(), Some(2));
@@ -62,10 +64,34 @@ fn invalid_help_and_missing_arguments_use_stderr() {
 
 #[test]
 fn retired_commands_are_rejected() {
-    for command in ["init", "paths"] {
-        let output = cli(&[command]);
+    for args in [
+        &["init"][..],
+        &["paths"],
+        &["login", "codex", "--help"],
+        &["logout", "--help"],
+        &["list", "--help"],
+        &["switch", "--help"],
+        &["auth", "switch", "--help"],
+        &["auth", "current", "--help"],
+        &["config", "paths"],
+        &["version"],
+    ] {
+        let output = cli(args);
         assert_eq!(output.status.code(), Some(2));
         assert!(output.stdout.is_empty());
+    }
+}
+
+#[test]
+fn misplaced_commands_only_suggest_the_canonical_spelling() {
+    for (args, expected) in [
+        (vec!["login", "codex"], "mdk auth login"),
+        (vec!["switch", "codex"], "mdk use --global"),
+    ] {
+        let output = cli(&args);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains(expected));
     }
 }
 
@@ -73,6 +99,7 @@ fn retired_commands_are_rejected() {
 fn completion_scripts_include_new_commands() {
     for shell in ["zsh", "bash", "fish", "powershell", "elvish"] {
         let script = help(&["completion", shell]);
+        assert!(script.contains("global"), "{shell}");
         assert!(script.contains("doctor"), "{shell}");
         assert!(script.contains("remove"), "{shell}");
     }

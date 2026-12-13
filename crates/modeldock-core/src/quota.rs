@@ -126,7 +126,7 @@ impl Accounts {
             }
             Provider::Claude => {
                 let raw=fs::read(data.with_file_name("usage.json")).map_err(|_| {
-                    io::Error::other("no usage yet; configure modeldock quota claude --record in the Claude status line")
+                    io::Error::other("no usage yet; configure mdk quota claude --record in the Claude status line")
                 })?;
                 let report: Snapshot = serde_json::from_slice(&raw)?;
                 if now()
@@ -191,12 +191,12 @@ impl Accounts {
             }
             self.store.select(&other.id)?;
             eprintln!(
-                "modeldock: {} limit reached; switched to {}",
+                "mdk: {} limit reached; switched to {}",
                 self.provider, other.email
             );
             return Ok(other);
         }
-        eprintln!("modeldock: limit reached; no verified alternative available");
+        eprintln!("mdk: limit reached; no verified alternative available");
         Ok(current)
     }
 }

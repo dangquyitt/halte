@@ -4,14 +4,14 @@
 
 ## Rust workspace
 
-The [workspace](../Cargo.toml) contains two packages. The [modeldock binary](../crates/modeldock/src/main.rs) owns the terminal interface. The [modeldock-core library](../crates/modeldock-core/src/lib.rs) provides account operations. In Rust source the library name is `modeldock_core`.
+The [workspace](../Cargo.toml) contains two packages. The [mdk binary](../crates/modeldock/src/main.rs) owns the terminal interface. The [modeldock-core library](../crates/modeldock-core/src/lib.rs) provides account operations. In Rust source the library name is `modeldock_core`.
 
 ### Trace a command
 
-Follow `modeldock auth switch codex me@example.com` through these modules.
+Follow `mdk use codex --global me@example.com` through these modules.
 
-1. [cli.rs](../crates/modeldock/src/cli.rs) parses the arguments into `Auth::Switch`.
-2. [commands/auth.rs](../crates/modeldock/src/commands/auth.rs) handles the CLI options and calls `Accounts::select`.
+1. [cli.rs](../crates/modeldock/src/cli.rs) parses the arguments into `Command::Use`.
+2. [commands.rs](../crates/modeldock/src/commands.rs) handles the CLI options and calls `Accounts::select`.
 3. [accounts.rs](../crates/modeldock-core/src/accounts.rs) holds the provider lock, resolves the email or ID and checks the profile directory.
 4. [store.rs](../crates/modeldock-core/src/store.rs) maps the selection to a file. [storage.rs](../crates/modeldock-core/src/storage.rs) writes a private temporary file, syncs it and renames it into place.
 
@@ -19,7 +19,7 @@ A successful switch is silent. If two profiles share an email, the library retur
 
 ```text
 error: multiple profiles match this account
-help: use the profile ID from 'modeldock auth list --ids'
+help: use the profile ID from 'mdk auth list --ids'
 ```
 
 [output.rs](../crates/modeldock/src/output.rs) formats account data for stdout. [diagnostics.rs](../crates/modeldock/src/diagnostics.rs) handles runtime errors, hints and notices on stderr. Clap handles usage errors. Interactive provider commands inherit the terminal and may print their own messages. Never paste raw authentication output into logs.
@@ -59,10 +59,10 @@ Cargo compiles the program and passes everything after `--` to it. Each line con
 ### Platform directories
 
 ```sh
-cargo run --quiet -- config paths
+cargo run --quiet -- config
 ```
 
-`modeldock config paths` prints the resolved storage directories as tab-separated rows. Both `config paths` and `auth list` are read-only. Login and switch automatically create missing directories with Unix permissions of `0700`.
+`mdk config` prints the resolved storage directories as tab-separated rows. Both `config` and `auth list` are read-only. Login and global selection automatically create missing directories with Unix permissions of `0700`.
 
 [AppPaths](../crates/modeldock-core/src/paths.rs) calls `ProjectDirs::from("com", "modeldock", "ModelDock")` from the [directories crate](https://docs.rs/directories/6.0.0/directories/struct.ProjectDirs.html).
 
@@ -81,14 +81,14 @@ Each profile lives under `accounts/<provider>/<id>/` in the data directory. The 
 
 ### Unix pipelines
 
-`list` writes rows to stdout. Other tools can format, filter, or count them. When no profiles exist, stdout is empty. Errors go to stderr. Exit codes are 0 for success, 1 for a runtime error, and 2 for invalid arguments.
+`auth list` writes rows to stdout. Other tools can format, filter, or count them. When no profiles exist, stdout is empty. Errors go to stderr. Exit codes are 0 for success, 1 for a runtime error, and 2 for invalid arguments.
 
 ```sh
 cargo build --quiet
-./target/debug/modeldock auth list | column -t
-./target/debug/modeldock auth list codex | cut -f2
-./target/debug/modeldock auth list | awk -F '\t' '$3 == "true" { print $1, $2 }'
-./target/debug/modeldock auth list claude | wc -l
+./target/debug/mdk auth list | column -t
+./target/debug/mdk auth list codex | cut -f2
+./target/debug/mdk auth list | awk -F '\t' '$3 == "true" { print $1, $2 }'
+./target/debug/mdk auth list claude | wc -l
 ```
 
 The parameter `out: &mut impl Write` accepts a mutable reference to anything that implements the `Write` trait. The CLI passes a locked stdout handle. You can also pass a `Vec<u8>` to capture the output in memory.
@@ -156,7 +156,7 @@ Follow [Accounts::login](../crates/modeldock-core/src/accounts.rs) into [provide
 - `Command::env` sets a variable for the child process. Codex uses `CODEX_HOME` and Claude uses `CLAUDE_CONFIG_DIR`.
 - `status()` lets the login command interact with the terminal. `spawn()` lets ModelDock read Claude's JSON status through a pipe while enforcing a timeout.
 - Codex uses a bidirectional pipe to its [app server](https://learn.chatgpt.com/docs/app-server). ModelDock initializes the connection and sends `account/read`. The response ID distinguishes replies from unrelated notifications.
-- The account directory becomes visible in `list` once the metadata file is published. A per-provider file lock serializes changes to the default selection. The lock is released automatically when its file handle leaves scope.
+- The account directory becomes visible in `auth list` once the metadata file is published. A per-provider file lock serializes changes to the default selection. The lock is released automatically when its file handle leaves scope.
 
 Run `cargo test --test login` to exercise the workflow with [simulated providers](../crates/modeldock/tests/login.rs). The test runs without network access or personal credentials.
 

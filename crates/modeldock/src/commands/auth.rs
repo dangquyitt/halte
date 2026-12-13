@@ -13,6 +13,9 @@ pub(super) fn execute(command: Auth, paths: &AppPaths, out: &mut impl Write) -> 
     let accounts = |provider| Accounts::new(paths, provider);
     match command {
         Auth::Login { provider } => {
+            let Some(provider) = prompt::provider(provider)? else {
+                return Ok(());
+            };
             paths.ensure_directories()?;
             let profile = accounts(provider).login()?;
             output::profiles(out, &[(provider, profile)], ListFormat::TsvWithIds)
@@ -47,28 +50,6 @@ pub(super) fn execute(command: Auth, paths: &AppPaths, out: &mut impl Write) -> 
                 diagnostics::default_changed(provider);
             }
             Ok(())
-        }
-        Auth::Switch {
-            provider,
-            selector,
-            native,
-        } => {
-            paths.ensure_directories()?;
-            match (selector, native) {
-                (Some(id), false) => accounts(provider).select(&id),
-                (None, true) => accounts(provider).select_native(),
-                (None, false) => {
-                    let accounts = accounts(provider);
-                    let profiles = accounts.list()?;
-                    let chosen = prompt::choose(&profiles)?;
-                    accounts.select(&chosen.id)
-                }
-                _ => Err(io::Error::other("choose an account or --native")),
-            }
-        }
-        Auth::Current { provider } => {
-            let profile = accounts(provider).current()?;
-            writeln!(out, "{}", output::selected_email(profile.as_ref()))
         }
         Auth::List {
             provider,

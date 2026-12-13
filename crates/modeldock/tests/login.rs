@@ -16,7 +16,7 @@ fn isolated_subscription_logins() {
         fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
     }
     let run = |args: &[&str], email: &str, ok: bool| {
-        let out = Command::new(env!("CARGO_BIN_EXE_modeldock"))
+        let out = Command::new(env!("CARGO_BIN_EXE_mdk"))
             .env_clear()
             .env("HOME", &root)
             .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
@@ -54,8 +54,8 @@ fn isolated_subscription_logins() {
         run(&["auth", "list"], "", true),
         "codex\ta@example.com\ttrue\ncodex\tb@example.com\tfalse\nclaude\ta@example.com\ttrue\n"
     );
-    run(&["auth", "switch", "codex", "b@example.com"], "", true);
-    run(&["auth", "switch", "codex", "missing"], "", false);
+    run(&["use", "--global", "codex", "b@example.com"], "", true);
+    run(&["use", "--global", "codex", "missing"], "", false);
     assert_eq!(run(&["run", "codex"], "", true), "b@example.com");
     assert_eq!(run(&["run", "claude"], "", true), "a@example.com");
     let status: serde_json::Value =
@@ -93,7 +93,7 @@ fn isolated_subscription_logins() {
     assert_eq!(list[1]["is_default"], true);
     assert_eq!(list[1]["id"], status[0]["id"]);
     let paths: serde_json::Value =
-        serde_json::from_str(&run(&["config", "paths", "--json"], "", true)).unwrap();
+        serde_json::from_str(&run(&["config", "--json"], "", true)).unwrap();
     let accounts = std::path::Path::new(paths["data"].as_str().unwrap()).join("accounts");
     let before = run(&["auth", "list", "--json"], "", true);
     for provider in ["codex", "claude"] {
@@ -113,9 +113,9 @@ fn isolated_subscription_logins() {
     fs::write(legacy.join("data/email"), "a@example.com").unwrap();
     fs::write(legacy.join("account.json"), r#"{"email":"a@example.com"}"#).unwrap();
     assert!(run(&["auth", "list", "codex", "--ids"], "", true).contains(id));
-    run(&["auth", "switch", "codex", "a@example.com"], "", false);
+    run(&["use", "--global", "codex", "a@example.com"], "", false);
     assert_eq!(run(&["run", "codex"], "", true), "b@example.com");
-    run(&["auth", "switch", "codex", id], "", true);
+    run(&["use", "--global", "codex", id], "", true);
     assert_eq!(run(&["run", "codex"], "", true), "a@example.com");
     run(&["auth", "logout", "codex", "a@example.com"], "", false);
     run(&["auth", "logout", "codex", "missing"], "", false);
@@ -157,7 +157,7 @@ fn isolated_subscription_logins() {
         false,
     );
     assert_eq!(run(&["run", "codex"], "", true), "new@example.com");
-    run(&["login", "codex"], "second@example.com", true);
+    run(&["auth", "login", "codex"], "second@example.com", true);
     run(
         &["auth", "remove", "codex", "new@example.com", "--yes"],
         "",

@@ -16,6 +16,14 @@ impl Provider {
     /// Supported providers in CLI display order.
     pub const ALL: [Self; 2] = [Self::Codex, Self::Claude];
 
+    /// Environment variable that pins one profile in the current shell.
+    pub fn terminal_key(self) -> &'static str {
+        match self {
+            Self::Codex => "MODELDOCK_CODEX_PROFILE",
+            Self::Claude => "MODELDOCK_CLAUDE_PROFILE",
+        }
+    }
+
     /// Stable name used in paths and TSV output.
     pub fn as_str(self) -> &'static str {
         match self {

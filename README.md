@@ -21,16 +21,16 @@
 ModelDock keeps your work and personal logins separate. Sign in once per account, choose a profile, then run the same `codex` or `claude` command you use today. Each provider has its own selection.
 
 ```console
-$ modeldock auth current codex
+$ mdk current codex
 personal@example.com
-$ modeldock auth switch codex work@example.com
-$ modeldock auth current codex
+$ mdk use codex --global work@example.com
+$ mdk current codex
 work@example.com
-$ modeldock auth current claude
+$ mdk current claude
 personal@example.com
 ```
 
-**Switches apply to the next launch** in every integrated zsh terminal. Running sessions keep their original account. ModelDock is under active development with macOS and zsh as the primary environment.
+**Switches apply to the next launch** in integrated terminals that follow the default. Use [`mdk use`](docs/cli.md#per-terminal-accounts) to pin a different account in one terminal. Running sessions keep their original account. ModelDock is under active development with macOS and zsh as the primary environment.
 
 ## Getting started
 
@@ -47,42 +47,44 @@ From the root of a local checkout, install the CLI and enable the shell function
 ```zsh
 cargo install --locked --path crates/modeldock
 export PATH="$HOME/.cargo/bin:$PATH"
-eval "$(modeldock shell zsh)"
-modeldock doctor codex
+eval "$(mdk shell zsh)"
+mdk doctor codex
 ```
 
-For Claude Code, run `modeldock doctor claude` instead. To enable switching in new terminals, add the `eval` line to `~/.zshrc` after configuring PATH. To try the CLI without installing it, see the [local build instructions](docs/cli.md#use-the-installed-clis-from-zsh).
+For Claude Code, run `mdk doctor claude` instead. To enable switching in new terminals, add the `eval` line to `~/.zshrc` after configuring PATH. To try the CLI without installing it, see the [local build instructions](docs/cli.md#use-the-installed-clis-from-zsh).
 
 ## Usage
 
 ### Add two accounts and choose one
 
 ```zsh
-modeldock auth login codex
-modeldock auth login codex
-modeldock auth list codex
-modeldock auth switch codex
+mdk auth login codex
+mdk auth login codex
+mdk auth list codex
+mdk use codex --global
 codex
 ```
 
-Choose a different account in the browser on the second login. ModelDock rejects a second active profile with the same provider and email. The switch command opens a numbered menu. For scripts, pass an email or profile ID directly.
+Choose a different account in the browser on the second login. ModelDock rejects a second active profile with the same provider and email. Use `mdk use` for this terminal or `mdk use --global` for the global default. Choose a provider and account with ↑/↓ and Enter. Esc cancels. For scripts, pass an email or profile ID directly.
 
 ### Inspect or restore a selection
 
 | Goal | Command |
 | --- | --- |
-| Check the identity reported by each managed CLI | `modeldock auth status` |
-| Read local selections without starting providers | `modeldock auth status --local --json` |
-| Choose a Claude Code account | `modeldock auth switch claude work@example.com` |
-| Restore the original Codex environment | `modeldock auth switch codex --native` |
-| Sign out while keeping session history | `modeldock auth logout codex` |
-| Inspect storage directories | `modeldock config paths` |
+| Check the identity reported by each managed CLI | `mdk auth status` |
+| Read local selections without starting providers | `mdk auth status --local --json` |
+| Choose a Claude Code account | `mdk use claude --global work@example.com` |
+| Pin this zsh terminal to a Codex profile | `mdk use codex work@example.com` |
+| Follow the global selection again | `mdk use codex --reset` |
+| Restore the original Codex environment | `mdk use codex --global --native` |
+| Sign out while keeping session history | `mdk auth logout codex` |
+| Inspect storage directories | `mdk config` |
 
 See the [CLI reference](docs/cli.md) for completion scripts, exit behavior and [permanent profile removal](docs/cli.md#remove-local-data).
 
 ## How it works
 
-ModelDock sets `CODEX_HOME` or `CLAUDE_CONFIG_DIR` for the launched process. By default each profile has its own settings and session history. On Unix, opt into [shared history and quota checks](docs/cli.md#shared-history) per provider. Shells without the integration, absolute executable paths and IDE launches can bypass the selection. Use the absolute path of the original executable to bypass both zsh functions and PATH launchers.
+ModelDock sets `CODEX_HOME` or `CLAUDE_CONFIG_DIR` for the launched process. On Unix, managed profiles share [local history and selected settings](docs/cli.md#shared-history) with the default provider home by default. Run `mdk share codex off` or `mdk share claude off` before launch to keep profiles isolated. Quota checks are optional. Shells without the integration, absolute executable paths and IDE launches can bypass the selection. Use the absolute path of the original executable to bypass both zsh functions and PATH launchers.
 
 **Treat profile directories as sensitive.** Codex stores credentials in files. Claude Code can use macOS Keychain. Keep profile directories, session logs and raw authentication output out of issues and commits. See [storage design](docs/storage.md) and [platform paths](docs/development.md#platform-directories).
 

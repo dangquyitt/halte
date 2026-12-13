@@ -55,7 +55,7 @@ pub(super) fn execute(
     paths: &AppPaths,
     out: &mut impl Write,
 ) -> io::Result<()> {
-    let mut ok = check_path("modeldock", out)?;
+    let mut ok = check_path("mdk", out)?;
     for path in [
         paths.accounts(),
         paths.active(),
@@ -97,7 +97,7 @@ pub(super) fn execute(
         } else {
             writeln!(
                 out,
-                "warn\t{provider} zsh\trun eval \"$(modeldock shell zsh)\" in zsh"
+                "warn\t{provider} zsh\trun eval \"$(mdk shell zsh)\" in zsh"
             )?;
         }
         let accounts = Accounts::new(paths, provider);

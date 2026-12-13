@@ -4,8 +4,13 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[[bin]]
+name = "mdk"
+path = "src/main.rs"
+
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 clap_complete = "4"
+dialoguer = { version = "0.12", default-features = false }
 modeldock-core = { path = "../modeldock-core" }
 serde_json = "1"

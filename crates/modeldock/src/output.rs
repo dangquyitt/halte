@@ -109,7 +109,7 @@ pub fn live_status(out: &mut impl Write, checks: Vec<StatusCheck>, json: bool) -
     }
     if failed {
         return Err(io::Error::other(
-            "check the affected profiles with 'modeldock auth list --ids'",
+            "check the affected profiles with 'mdk auth list --ids'",
         ));
     }
     Ok(())

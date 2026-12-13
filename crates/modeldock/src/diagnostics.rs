@@ -22,16 +22,14 @@ fn suggestion(error: &io::Error) -> Option<&'static str> {
     }
     let cause = error.get_ref()?.downcast_ref::<AccountError>()?;
     Some(match cause {
-        AccountError::Duplicate => {
-            "select the existing profile with 'modeldock auth switch <provider>'"
-        }
-        AccountError::Unknown => "run 'modeldock auth list' or 'modeldock auth list --signed-out'",
-        AccountError::Ambiguous => "use the profile ID from 'modeldock auth list --ids'",
+        AccountError::Duplicate => "select the existing profile with 'mdk use <provider> --global'",
+        AccountError::Unknown => "run 'mdk auth list' or 'mdk auth list --signed-out'",
+        AccountError::Ambiguous => "use the profile ID from 'mdk auth list --ids'",
         AccountError::NoSelection => {
-            "sign in with 'modeldock auth login <provider>' or select an existing profile"
+            "sign in with 'mdk auth login <provider>' or select an existing profile"
         }
         AccountError::Unavailable | AccountError::MissingData => {
-            "select another profile or run 'modeldock auth switch <provider> --native'"
+            "choose a profile with 'mdk use <provider>' or clear the pin with 'mdk use <provider> --reset'"
         }
     })
 }
@@ -40,7 +38,7 @@ pub fn default_changed(provider: Provider) {
     let _ = writeln!(
         io::stderr().lock(),
         "info: default {provider} profile changed. \
-         Run 'modeldock auth current {provider}' to check it"
+         Run 'mdk current {provider}' to check it"
     );
 }
 
@@ -54,7 +52,7 @@ mod tests {
         write_error(&mut out, &AccountError::Ambiguous.into())?;
         let expected = concat!(
             "error: multiple profiles match this account\n",
-            "help: use the profile ID from 'modeldock auth list --ids'\n",
+            "help: use the profile ID from 'mdk auth list --ids'\n",
         );
         assert_eq!(out, expected.as_bytes());
         Ok(())

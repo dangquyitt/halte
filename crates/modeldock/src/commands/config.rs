@@ -1,12 +1,10 @@
 //! Print resolved paths without creating the application directories.
 
-use crate::cli::Config;
 use modeldock_core::paths::AppPaths;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 
-pub(super) fn execute(command: Config, paths: &AppPaths, out: &mut impl Write) -> io::Result<()> {
-    let Config::Paths { json } = command;
+pub(super) fn execute(json: bool, paths: &AppPaths, out: &mut impl Write) -> io::Result<()> {
     let entries = [
         ("config", &paths.config),
         ("data", &paths.data),

@@ -56,8 +56,10 @@ impl Accounts {
                     "commands",
                     "agents",
                     "file-history",
+                    "plans",
+                    "output-styles",
                 ],
-                &["settings.json", "history.jsonl"],
+                &["settings.json", "history.jsonl", "CLAUDE.md"],
             ),
             Provider::Codex => (
                 &[
@@ -67,7 +69,12 @@ impl Accounts {
                     "plugins",
                     "rules",
                 ],
-                &["config.toml", "history.jsonl", "session_index.jsonl"],
+                &[
+                    "config.toml",
+                    "history.jsonl",
+                    "session_index.jsonl",
+                    "AGENTS.md",
+                ],
             ),
         };
         if enabled && !root.try_exists()? {
@@ -86,7 +93,10 @@ impl Accounts {
                     storage::private_dir(&target)?;
                 }
                 if files.contains(&name) && !target.try_exists()? {
-                    if name == "config.toml" || name == "settings.json" {
+                    if matches!(
+                        name,
+                        "config.toml" | "settings.json" | "CLAUDE.md" | "AGENTS.md"
+                    ) {
                         continue;
                     }
                     use std::os::unix::fs::OpenOptionsExt;
@@ -146,13 +156,31 @@ impl Accounts {
                 ),
             },
         };
-        if conversation && self.enabled("auto")? {
+        if conversation
+            && std::env::var_os(self.provider.terminal_key()).is_none()
+            && self.enabled("auto")?
+        {
             profile = self.choose_available(profile)?;
         }
         let data = self.store.data_dir(&profile)?;
-        let share = self.enabled("shared")?;
-        if share {
-            let _lock = self.store.lock()?;
+        if self.enabled("shared")? {
+            // Concurrent terminals may both need to initialize shared links.
+            // Bound the wait because login also holds this lock during browser auth.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+            let _lock = loop {
+                match self.store.lock() {
+                    Err(e)
+                        if e.kind() == io::ErrorKind::WouldBlock
+                            && std::time::Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    result => break result?,
+                }
+            };
+            if self.current()?.is_none_or(|p| p.id != profile.id) {
+                return Err(io::Error::other("selection changed; retry the launch"));
+            }
             if self.enabled("shared")? {
                 let mut changes = Vec::new();
                 if let Err(e) = self.links(&data, &self.shared_home()?, true, &mut changes) {
@@ -166,7 +194,7 @@ impl Accounts {
     pub(crate) fn enabled(&self, option: &str) -> io::Result<bool> {
         match fs::read_to_string(self.options.with_extension(option)) {
             Ok(value) => Ok(value == "on"),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(cfg!(unix) && option == "shared"),
             Err(e) => Err(e),
         }
     }
