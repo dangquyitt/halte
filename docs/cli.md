@@ -10,9 +10,9 @@ Use `codex` or `claude` for `<provider>`. For command-specific help, run `halte 
 | --- | --- |
 | `halte codex [args...]` or `halte claude [args...]` | Launch with the saved default |
 | `halte --account <email-or-id> <provider> [args...]` | Use a managed account once and skip automatic switching |
-| `halte use <provider> <email-or-id>` | Set the default for Halte and the local CLI |
+| `halte use <provider> <email-or-id>` | Save the default for Halte and its shims |
 | `halte use <provider> --native` | Return to the provider’s original environment |
-| `halte current [provider]` | Read saved defaults locally. With one provider, print its email or `native` |
+| `halte current [provider]` | Show saved defaults or print the selected email or `native` |
 
 ```sh
 halte codex resume --last
@@ -24,11 +24,23 @@ Everything after the provider name goes to that CLI in order, including `--help`
 
 On Unix, Halte replaces itself with the provider using `exec`. The provider keeps the working directory, terminal, standard streams and PID. Its exit status or terminating signal goes directly to the caller. A missing provider returns 127. A provider that cannot be executed returns 126.
 
-**Space** and `halte use` update the local login for future plain `codex` or `claude` launches. Close running clients before switching to avoid conflicts during token refresh. With Codex file storage, Halte keeps the previous login in a managed profile so you can switch back. Claude uses its official login flow and may require browser approval. A previous Claude login that existed only in the local CLI may require a fresh sign-in to switch back.
+Local Codex sessions use `--no-daemon` so a shared server cannot reuse an earlier login. This requires a Codex CLI that supports that option. An explicit `--remote` connection uses the server’s account.
 
-If Halte cannot read the local CLI identity it warns and saves only the Halte selection. Check the CLI login and repeat the selection to synchronize. Custom provider home variables, API keys or other environment overrides can take precedence. When a new Codex login becomes the first default and the local CLI confirms it is signed out, Halte activates that login automatically. An existing or unverifiable local login is left alone. Adding other profiles, automatic quota switching and one-off launches do not synchronize the local login.
+### Shims
 
-On Unix, [shared history](storage.md#shared-history) lets you resume local conversations across profiles, and Halte [opens Codex sessions to every account](storage.md#codex-sessions-from-every-account) so `/resume` inside Codex lists them all. Providers can still restrict remote access.
+Run `halte setup` on Unix. It creates two symlinks in `~/.halte/shims` pointing to the installed Halte binary. It adds a marked PATH block to the startup file for zsh, bash, sh or fish. Repeating setup maintains one block. Open a new terminal and run `halte doctor`. Use `command -v codex` and `command -v claude` to check which executables your shell finds first. Aliases, shell functions, absolute paths and IDEs with a different PATH can bypass the shims.
+
+**Space** and `halte use` save a profile ID locally. Each shim reads the current selection, prepares the profile environment and forwards arguments to the original CLI. Running sessions keep their existing environment. Select the system login with `--native`. After upgrading from a release that moved credentials, the account in the original CLI home remains available as the system login.
+
+Halte resolves the provider executable on each launch. After a Homebrew upgrade, reopen the CLI and run `halte doctor` if the command path changed. `codex update`, `claude update` and `claude upgrade` go directly to the provider without preparing a managed profile.
+
+During setup Halte asks each installed CLI for its existing subscription email. It leaves the original credentials in place and preserves your selection. Run `halte setup` again or refresh the picker with **r** after changing the original login outside the shims.
+
+With shims on PATH, `codex login`, `codex login --device-auth`, `claude auth login` and the alias `claude login` sign in to a fresh profile. Halte verifies the email and selects the new account. A failed, cancelled or duplicate login leaves the previous selection intact. Switch to an existing email with `halte use <provider> <email>`. Refresh an already open picker with **r**.
+
+This integration covers subscription sign-ins. API keys, Claude Console, in-session slash commands and direct executable paths bypass it. Use `halte auth logout` for managed accounts so Halte can update the profile list.
+
+Managed profiles [share history](storage.md#shared-history). Only explicit Codex launches through the picker or `halte codex` apply the [session metadata rewrite](storage.md#codex-sessions-from-every-account). A plain shim launch leaves existing transcript contents alone.
 
 ## Interactive screen
 
@@ -39,7 +51,7 @@ Run `halte` in a terminal. The cursor (`▸`) and saved default (`●`) can poin
 | ↑/↓ or k/j | Move within the current provider, wrapping at either end |
 | Tab / Shift+Tab or → / ← | Switch to the next / previous provider and restore its highlighted row |
 | Enter | Launch once on a signed-in row. On a signed-out or new account row, open sign-in. In dedicated pickers, perform the screen’s action |
-| Space | Set the highlighted login for Halte and the local CLI while staying in the picker. Esc cancels a pending Claude browser sign-in |
+| Space | Save the highlighted account for future launches and stay in the picker |
 | a | Add an account: choose a browser on this computer or a link for someone else, then return to the new account in the picker |
 | o | Sign out after confirmation (y/N) and return to the picker |
 | D or Delete | Remove a saved Halte profile (asks y/N) |
@@ -51,16 +63,7 @@ Run `halte` in a terminal. The cursor (`▸`) and saved default (`●`) can poin
 | q | Quit |
 | Ctrl+C | Interrupt Halte and return exit code 130 |
 
-The picker discovers existing CLI logins without copying credentials. When signing out of the local CLI, the confirmation shows the proposed replacement. Halte prefers your saved managed default, then the first other active email in sorted order. Press **y** to sign out and activate that account or **Esc** to cancel. If no other account exists, the CLI stays signed out.
-
-### Automatic login sync
-
-When Codex confirms it is signed out, Halte activates the first Codex login, including after all accounts have signed out. Opening the home picker or pressing **r** also activates an existing saved Codex default if the local CLI is empty. An existing local login is left alone. To deliberately change accounts, use **Space** or `halte use`.
-
-- **Codex on macOS and Linux** moves the private login file into the standard Codex home and verifies the email. The old profile remains under **s** with its local data. This requires file-backed authentication on the same filesystem.
-- **Claude Code** opens the official sign-in flow with the email filled in. Finish signing in with that account. The managed session remains independent. Use **e** to see both logins.
-
-After success, both direct and Halte launches use the local login. `halte current codex` reports `native`. Synchronization leaves shell settings, executables and environment overrides unchanged. If synchronization fails after logout, the old CLI session is already signed out. Check the local login before retrying.
+The picker discovers the system login in the background. Selecting it saves native mode immediately. Launching a cached system login with Enter waits for identity verification. When signing out of the system account, confirm the proposed Halte default with **y** or cancel with **Esc**. The system CLI stays signed out.
 
 Signing in from Home highlights the account reported by the provider. Press **Enter** to launch it. The dedicated `halte auth login` and `halte auth logout` pickers finish after authentication or logout.
 
@@ -71,7 +74,7 @@ Run `halte use codex` for a dedicated picker where **Enter** saves and closes. U
 | Command | Effect |
 | --- | --- |
 | `halte auth login <provider> [--link \| --browser]` | Sign in through the provider and save its reported email |
-| `halte auth list [provider] [--ids] [--signed-out] [--json]` | List active profiles, or only signed-out profiles with `--signed-out` |
+| `halte auth list [provider] [--ids] [--signed-out] [--json]` | List active profiles and the detected system email, or only signed-out profiles with `--signed-out` |
 | `halte auth status [provider] [--local] [--json]` | Check the selected identity for one or both providers |
 | `halte auth logout <provider> [email-or-id]` | Sign out the specified profile or the selected managed account |
 | `halte auth remove <provider> <email-or-id> [--signed-out] [--yes]` | Permanently delete one local profile |
@@ -168,7 +171,7 @@ Switching never makes network requests for Claude. It uses only readings younger
 
 `halte config [--json]` prints [storage paths](storage.md#platform-directories) without creating them. `halte --version` prints the installed version.
 
-Run `halte doctor codex` to check just Codex or `halte doctor` for both providers. The command checks executable files on PATH, local metadata, profile directories and storage permissions without creating directories. It exits with code 1 on a failed check.
+Run `halte doctor codex` to check just Codex or `halte doctor` for both providers. The command checks that PATH reaches the Halte links before the provider executables, then checks local metadata, profile directories and storage permissions without creating directories. It exits with code 1 on a failed check.
 
 For completion in the current zsh session, initialize completion once if needed, then source the generated script.
 

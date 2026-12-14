@@ -8,6 +8,9 @@ mod look;
 mod output;
 mod pretty;
 mod prompt;
+#[cfg(unix)]
+mod shell;
+mod shims;
 
 use clap::CommandFactory;
 use cli::Cli;
@@ -18,6 +21,19 @@ use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let argv: Vec<_> = env::args_os().collect();
+    // Shims forward even --help, --version and -- verbatim to the provider.
+    if let Some(provider) = argv
+        .first()
+        .and_then(|name| std::path::Path::new(name).file_name())
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.parse().ok())
+    {
+        return finish(commands::launch(
+            provider,
+            halte_core::accounts::Launch::Shim,
+            &argv[1..],
+        ));
+    }
     let cli = Cli::parse_args(&argv).unwrap_or_else(|error| {
         // Suggest the declared command without ever running it on the user's behalf.
         if error.kind() == clap::error::ErrorKind::InvalidSubcommand {

@@ -250,7 +250,6 @@ fn event_loop(
     receiver: &Receiver<Report>,
 ) -> io::Result<Option<Outcome>> {
     let mut checking = vec![];
-    let mut obsolete = Vec::new();
     fetch_native(app, sender, &mut checking);
     let mut previews = Previews::default();
     let mut last_refresh = None::<Instant>;
@@ -261,33 +260,7 @@ fn event_loop(
                 Report::Quota(provider, id, quota) => previews.complete(app, provider, id, quota),
                 Report::Native(provider, native) => {
                     checking.retain(|p| *p != provider);
-                    if let Some(i) = obsolete.iter().position(|p| *p == provider) {
-                        obsolete.swap_remove(i);
-                        continue;
-                    }
                     app.set_native(provider, native);
-                    if app.screen == Screen::Home
-                        && provider == Provider::Codex
-                        && let Some(section) = app.section(provider)
-                        && section.native == Native::SignedOut
-                        && let Some(id) = section.effective.as_deref()
-                    {
-                        // Complete the transfer on the event thread so quitting cannot
-                        // terminate a background worker halfway through a move.
-                        match Accounts::new(paths, provider).sync_codex_default(id) {
-                            Ok(Some(email)) => {
-                                app.set_native(provider, Native::Email(email));
-                                refresh(app, paths)?;
-                                app.message =
-                                    Some((Level::Good, "Codex login synchronized".into()));
-                            }
-                            Ok(None) => refresh(app, paths)?,
-                            Err(error) => {
-                                app.message =
-                                    Some((Level::Warn, format!("Codex sync failed: {error}")))
-                            }
-                        }
-                    }
                     if let Some(effect) = app.resume_verified(provider) {
                         resumed = Some(effect);
                     }
@@ -338,64 +311,20 @@ fn event_loop(
                 target,
                 exit,
             } => {
-                if let Target::Profile(account) = target {
-                    let progress = match provider {
-                        Provider::Codex => "Switching Codex account…",
-                        Provider::Claude => "Claude · Esc cancel · finish sign-in in your browser",
-                    };
-                    app.message = Some((Level::Info, progress.into()));
-                    terminal.draw(|frame| view::draw(frame, app))?;
-                    let synced = match Accounts::new(paths, provider).select_in_picker(&account.id, || {
-                        event::poll(Duration::ZERO).unwrap_or(false) &&
-                            matches!(event::read(), Ok(Event::Key(key)) if key.code==KeyCode::Esc ||
-                            (key.modifiers==KeyModifiers::CONTROL && key.code==KeyCode::Char('c')))
-                    })
-                    {
-                        Ok(synced) => synced,
-                        Err(e) => {
-                            app.message = Some((Level::Warn, format!("Switch failed · {e}")));
-                            continue;
-                        }
-                    };
-                    let (level, summary) = if synced {
-                        (
-                            Level::Good,
-                            format!("{provider} now uses {}", account.email),
-                        )
-                    } else {
-                        (
-                            Level::Warn,
-                            format!("local CLI unavailable · Halte now uses {}", account.email),
-                        )
-                    };
-                    if exit {
-                        return Ok(Some(Outcome::Done {
-                            summary,
-                            command: format!("halte use {provider} {}", account.email),
-                        }));
-                    }
-                    if synced {
-                        if checking.contains(&provider) && !obsolete.contains(&provider) {
-                            obsolete.push(provider);
-                        }
-                        app.set_native(provider, Native::Email(account.email));
-                    }
-                    refresh(app, paths)?;
-                    if synced {
-                        app.focus_native(provider);
-                    } else {
-                        app.focus_account(provider, &account.id);
-                    }
-                    app.message = Some((level, summary));
-                    continue;
+                let accounts = Accounts::new(paths, provider);
+                let result = match &target {
+                    Target::Profile(account) => accounts.select(&account.id),
+                    Target::Native => accounts.select_native(),
                 }
-                let result =
-                    Accounts::new(paths, provider)
-                        .select_native()
-                        .map(|()| Outcome::Done {
-                            summary: format!("{provider} default is now {}", target.label()),
-                            command: format!("halte use {provider} --native"),
-                        });
+                .map(|()| Outcome::Done {
+                    summary: format!("{provider} default is now {}", target.label()),
+                    command: match &target {
+                        Target::Profile(account) => {
+                            format!("halte use {provider} {}", account.email)
+                        }
+                        Target::Native => format!("halte use {provider} --native"),
+                    },
+                });
                 (result, exit)
             }
             Effect::Remove {

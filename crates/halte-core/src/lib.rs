@@ -25,7 +25,6 @@ pub mod error;
 pub mod overview;
 pub mod paths;
 mod profile;
-mod promotion;
 pub mod provider;
 pub mod quota;
 mod sessions;

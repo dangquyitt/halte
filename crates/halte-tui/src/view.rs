@@ -631,13 +631,7 @@ fn draw_confirmation(frame: &mut Frame, app: &App, confirm: &Confirmation) {
     let mut lines = email_lines(&account.email);
     lines.push(Line::raw(detail));
     if let Confirmation::SignOutNative(_, _, Some(next)) = confirm {
-        lines.push(Line::styled(
-            match provider {
-                Provider::Codex => "Move login to local Codex:",
-                Provider::Claude => "Sign in to local Claude:",
-            },
-            warn(),
-        ));
+        lines.push(Line::styled("Halte default after logout:", warn()));
         lines.extend(email_lines(&next.email));
     } else if default {
         lines.push(Line::styled("Default will change", warn()));
@@ -1084,11 +1078,10 @@ mod tests {
         let mut app = App::new(Screen::Home, vec![first]);
         app.cursor = 0;
         let before = screen_text(&app, 80, 24);
-        let mut next = section(Provider::Codex, &["b@example.com"], Quota::Loading);
-        next.native = Native::Email("a@example.com".into());
-        next.effective = None;
+        let mut next = section(Provider::Codex, &["a@example.com"], Quota::Loading);
+        next.native = Native::Email("b@example.com".into());
+        next.effective = Some(next.active[0].id.clone());
         app.replace_sections(vec![next]);
-        app.focus_native(Provider::Codex);
         let after = screen_text(&app, 80, 24);
         for email in ["a@example.com", "b@example.com"] {
             assert_eq!(

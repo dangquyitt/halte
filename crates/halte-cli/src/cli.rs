@@ -85,7 +85,9 @@ pub enum Command {
         )
     )]
     Auth(Auth),
-    /// Set the default for Halte and the original CLI
+    /// Configure shell integration and detect existing accounts
+    Setup,
+    /// Set the default for Halte and its shims
     #[command(
         after_help = "Examples:\n  halte use codex work@example.com\n  halte use claude --native"
     )]

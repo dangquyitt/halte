@@ -86,11 +86,27 @@ pub(super) fn execute(
             let mut rows = Vec::new();
             for provider in providers(provider) {
                 let accounts = accounts(provider);
-                let profiles = if signed_out {
+                let mut profiles = if signed_out {
                     accounts.signed_out()?
                 } else {
                     accounts.list()?
                 };
+                if !signed_out && let Some(email) = accounts.cached_system_login() {
+                    let selected = accounts.current()?.is_none();
+                    if let Some(existing) = profiles
+                        .iter_mut()
+                        .find(|p| p.email.eq_ignore_ascii_case(&email))
+                    {
+                        existing.is_default |= selected;
+                    } else {
+                        profiles.push(halte_core::Profile {
+                            id: "--native".into(),
+                            email,
+                            is_default: selected,
+                        });
+                        profiles.sort_by(|a, b| a.email.cmp(&b.email));
+                    }
+                }
                 for profile in profiles {
                     rows.push((provider, profile));
                 }

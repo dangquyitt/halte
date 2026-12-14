@@ -1,0 +1,160 @@
+#![cfg(unix)]
+use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+
+#[test]
+fn shims_follow_local_selection_without_touching_native_logins() {
+    run_shims(
+        "switch",
+        r#"
+
+halte setup
+if halte doctor codex; then exit 1; fi
+. "$HOME/.zshrc"
+halte setup
+for p in codex claude; do
+    test "$(command -v "$p")" = "$HOME/.halte/shims/$p"
+    EMAIL=a@example.com halte auth login "$p"
+    test ! -f "$HOME/.$p/auth.json"
+    test "$("$p")" = a@example.com
+    mkdir -p "$HOME/.$p"
+    echo original@example.com > "$HOME/.$p/auth.json"
+    EMAIL=b@example.com halte auth login "$p"
+    : > "$HOME/calls"
+    halte use "$p" b@example.com
+    test ! -s "$HOME/calls"
+    test "$(halte current "$p")" = b@example.com
+    test "$("$p")" = b@example.com
+    test "$("$p" --help -- 'a b')" = 'a b'
+    if [ "$p" = codex ]; then
+        test "$(codex resume --last)" = b@example.com
+        test "$(codex --no-daemon)" = b@example.com
+        test "$(halte codex fork)" = b@example.com
+    fi
+    test "$(cat "$HOME/.$p/auth.json")" = original@example.com
+    halte use "$p" --native
+    test "$("$p")" = original@example.com
+    halte use "$p" a@example.com
+    test "$("$p")" = a@example.com
+done
+if PATH="$HOME/.halte/shims" codex; then exit 1; else test "$?" = 127; fi
+halte doctor
+test "$(grep -c '^# >>> halte >>>' "$HOME/.zshrc")" = 1
+"#,
+    );
+}
+
+#[test]
+fn refuses_to_replace_unrelated_files() {
+    run_shims(
+        "conflict",
+        r#"
+mkdir -p "$HOME/.halte/shims"
+echo keep > "$HOME/.halte/shims/claude"
+if halte setup; then exit 1; fi
+test ! -L "$HOME/.halte/shims/codex"
+test "$(cat "$HOME/.halte/shims/claude")" = keep
+"#,
+    );
+}
+
+#[test]
+fn discover_existing_accounts_and_sync_provider_logins() {
+    run_shims(
+        "sync",
+        r#"
+for p in codex claude; do
+    mkdir -p "$HOME/.$p"
+    echo original@example.com > "$HOME/.$p/auth.json"
+done
+halte setup
+export PATH="$HOME/.halte/shims:$PATH"
+for p in codex claude; do
+    halte auth list "$p" | grep -q 'original@example.com.*true'
+    test "$("$p")" = original@example.com
+    EMAIL=second@example.com "$p" login
+    test "$(halte current "$p")" = second@example.com
+    test "$("$p")" = second@example.com
+    if [ "$p" = claude ]; then
+        EMAIL=third@example.com claude auth login --email third@example.com
+    else
+        EMAIL=third@example.com codex login --device-auth
+        codex login status
+    fi
+    test "$("$p")" = third@example.com
+    test "$(halte auth list "$p" | wc -l | tr -d ' ')" = 3
+    if EMAIL=cancel "$p" login; then exit 1; fi
+    if EMAIL=second@example.com "$p" login; then exit 1; fi
+    if EMAIL=original@example.com "$p" login; then exit 1; fi
+    test "$(halte auth list "$p" | wc -l | tr -d ' ')" = 3
+    test "$(halte current "$p")" = third@example.com
+    halte use "$p" second@example.com
+    test "$("$p")" = second@example.com
+    halte use "$p" original@example.com
+    test "$("$p")" = original@example.com
+    test "$(cat "$HOME/.$p/auth.json")" = original@example.com
+done
+"#,
+    );
+}
+
+#[test]
+fn upgrades_follow_relinked_provider_binaries_and_preserve_selection() {
+    run_shims(
+        "upgrade",
+        r#"
+halte setup
+. "$HOME/.zshrc"
+for p in codex claude; do
+    EMAIL=work@example.com "$p" login
+    mkdir -p "$HOME/Caskroom/$p/1" "$HOME/Caskroom/$p/2"
+    mv "$HOME/$p" "$HOME/Caskroom/$p/1/$p"
+    ln -s "$HOME/Caskroom/$p/1/$p" "$HOME/$p"
+    test "$("$p")" = work@example.com
+    cat > "$HOME/Caskroom/$p/2/$p" <<'SCRIPT'
+#!/bin/sh
+case "$1" in
+    update|upgrade) test -z "${HALTE_PROFILE_DIR:-}" && echo updated ;;
+    *) printf 'v2 '; cat "$HALTE_PROFILE_DIR/auth.json" ;;
+esac
+SCRIPT
+    chmod +x "$HOME/Caskroom/$p/2/$p"
+    ln -sf "$HOME/Caskroom/$p/2/$p" "$HOME/$p"
+    test "$("$p" update)" = updated
+    test "$("$p")" = "v2 work@example.com"
+    test "$(halte current "$p")" = work@example.com
+done
+test "$(claude upgrade)" = updated
+halte doctor
+"#,
+    );
+}
+
+fn run_shims(case: &str, script: &str) {
+    let root = std::env::current_dir()
+        .unwrap()
+        .join(format!("../../target/shims-{case}-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    fs::create_dir(root.join("bin")).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_halte"), root.join("bin/halte")).unwrap();
+    fs::write(root.join(".zshrc"), "echo keep\n").unwrap();
+    for name in ["codex", "claude"] {
+        let path = root.join(name);
+        fs::write(&path, include_str!("fixtures/shim.sh")).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let output = Command::new("/bin/sh")
+        .env_clear()
+        .env("HOME", &root)
+        .env("SHELL", "/bin/zsh")
+        .env("PATH", format!("{0}/bin:{0}:/usr/bin:/bin", root.display()))
+        .args(["-ec", script])
+        .output()
+        .unwrap();
+    fs::remove_dir_all(&root).unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}

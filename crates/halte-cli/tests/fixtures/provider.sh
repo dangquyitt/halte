@@ -18,6 +18,7 @@ if [ -z "$dir" ] && [ -f "$HOME/native-email" ]; then
 fi
 case "$dir" in "$HOME"/*/data) ;; *) exit 9;; esac
 if [ "${1:-}" = "-c" ]; then shift 2; fi
+if [ "${1:-}" = "--no-daemon" ]; then shift; fi
 case "$*" in
   login|"login --device-auth"|"auth login --claudeai")
     printf '%s|%s\n' "$*" "${BROWSER:-}" >> "$HOME/signin.log"

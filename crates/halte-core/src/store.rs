@@ -90,53 +90,9 @@ impl Store {
         storage::save(&self.directory.join(&profile.id).join(".signed-out"), "")
     }
 
-    pub fn mark_promoted(&self, profile: &Profile) -> io::Result<()> {
-        storage::save(
-            &self.directory.join(&profile.id).join(".signed-out"),
-            "promoted",
-        )
-    }
-
-    pub fn reactivate(&self, profile: &Profile) -> io::Result<()> {
-        fs::remove_file(self.directory.join(&profile.id).join(".signed-out"))
-    }
-
-    // Reuse the original private data directory when switching back and forth.
-    pub fn reserve_codex(&self, email: &str) -> io::Result<Profile> {
-        for profile in self.list(ProfileState::SignedOut)? {
-            if profile.email.eq_ignore_ascii_case(email)
-                && fs::read_to_string(self.directory.join(&profile.id).join(".signed-out"))
-                    .as_deref()
-                    .ok()
-                    == Some("promoted")
-            {
-                return Ok(profile);
-            }
-        }
-        self.create_inner(
-            |data| {
-                storage::save(
-                    &data.join("config.toml"),
-                    "cli_auth_credentials_store = \"file\"\n",
-                )?;
-                storage::save(&data.with_file_name(".signed-out"), "promoted")?;
-                Ok(email.to_owned())
-            },
-            false,
-        )
-    }
-
     // The CLI needs a permanent path before it knows the user's email.
     // Only a successful login publishes account.json for readers.
     pub fn create(&self, login: impl FnOnce(&Path) -> io::Result<String>) -> io::Result<Profile> {
-        self.create_inner(login, true)
-    }
-
-    fn create_inner(
-        &self,
-        login: impl FnOnce(&Path) -> io::Result<String>,
-        select_first: bool,
-    ) -> io::Result<Profile> {
         match storage::private_dir(&self.directory) {
             Err(e)
                 if e.kind() == io::ErrorKind::AlreadyExists
@@ -157,7 +113,7 @@ impl Store {
         };
         let info = Metadata { email };
         storage::save(&root.join("account.json"), &serde_json::to_string(&info)?)?;
-        let is_default = select_first && !self.active.try_exists()?;
+        let is_default = !self.active.try_exists()?;
         if is_default {
             self.select(&id)?;
         }
