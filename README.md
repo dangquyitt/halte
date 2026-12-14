@@ -51,7 +51,7 @@ Use emails from `halte auth list`. Replace `codex` with `claude` to manage Claud
 ```sh
 halte use codex work@example.com
 halte --account personal@example.com codex resume --last
-halte current codex   # prints the selected email or native
+halte current codex   # lists Codex accounts and marks the default
 halte use codex --native
 ```
 

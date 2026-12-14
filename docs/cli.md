@@ -12,7 +12,7 @@ Use `codex` or `claude` for `<provider>`. For command-specific help, run `halte 
 | `halte --account <email-or-id> <provider> [args...]` | Use a managed account once and skip automatic switching |
 | `halte use <provider> <email-or-id>` | Save the default for Halte and its shims |
 | `halte use <provider> --native` | Return to the provider’s original environment |
-| `halte current [provider]` | Show saved defaults or print the selected email or `native` |
+| `halte current [provider]` | Show unique account counts and emails per provider. ● marks the default. Piped output keeps the saved selection format |
 
 ```sh
 halte codex resume --last
@@ -41,6 +41,8 @@ With shims on PATH, `codex login`, `codex login --device-auth`, `claude auth log
 This integration covers subscription sign-ins. API keys, Claude Console, in-session slash commands and direct executable paths bypass it. Use `halte auth logout` for managed accounts so Halte can update the profile list.
 
 Managed profiles [share history](storage.md#shared-history). Only explicit Codex launches through the picker or `halte codex` apply the [session metadata rewrite](storage.md#codex-sessions-from-every-account). A plain shim launch leaves existing transcript contents alone.
+
+In a terminal, `halte current` includes the last known login from each original CLI and checks the CLI if no cached email is available. Press **r** in the picker to refresh after signing in or out externally. Redirected output lists the saved default per provider as TSV. With a single provider it prints just the email or `native`.
 
 ## Interactive screen
 
