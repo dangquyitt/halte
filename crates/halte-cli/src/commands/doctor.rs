@@ -64,6 +64,22 @@ pub(super) fn execute(
                 checks.push((Level::Error, provider.to_string(), err.to_string()));
             }
         }
+        #[cfg(unix)]
+        match integration(provider) {
+            Ok(path) => checks.push((
+                Level::Ok,
+                format!("{provider} integration"),
+                path.display().to_string(),
+            )),
+            Err(e) => {
+                ok = false;
+                checks.push((
+                    Level::Error,
+                    format!("{provider} integration"),
+                    e.to_string(),
+                ));
+            }
+        }
         let accounts = Accounts::new(paths, provider);
         match accounts.check_storage() {
             Ok(()) => checks.push((
@@ -96,4 +112,31 @@ pub(super) fn execute(
         return Err(io::Error::other("one or more environment checks failed"));
     }
     Ok(())
+}
+
+#[cfg(unix)]
+fn integration(provider: Provider) -> io::Result<std::path::PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let exe = env::current_exe()?.canonicalize()?;
+    let link = crate::shell::home()?
+        .join(".halte/shims")
+        .join(provider.as_str());
+    if !link.is_symlink() || link.canonicalize().ok().as_ref() != Some(&exe) {
+        return Err(io::Error::other(
+            "missing or incorrect link, run halte setup",
+        ));
+    }
+    let path = env::var_os("PATH").unwrap_or_default();
+    let first = env::split_paths(&path)
+        .map(|dir| dir.join(provider.as_str()))
+        .find(|p| {
+            p.metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        });
+    if first.and_then(|p| p.canonicalize().ok()) != Some(exe) {
+        return Err(io::Error::other(
+            "open a new terminal or put ~/.halte/shims first on PATH",
+        ));
+    }
+    Ok(link)
 }

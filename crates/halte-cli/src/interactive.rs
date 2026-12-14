@@ -89,14 +89,20 @@ pub fn run(screen: Screen) -> io::Result<()> {
             Outcome::LogoutNative {
                 provider,
                 email,
-                promote,
+                next_default,
             } => {
+                eprintln!("Signing out of {provider} as {email}…");
+                if let Some(next) = &next_default {
+                    eprintln!("Halte default after logout: {}", next.email);
+                }
                 Accounts::new(&AppPaths::discover()?, provider).logout_native(
                     &email,
-                    promote.as_ref().map(|a| (a.id.as_str(), a.email.as_str())),
+                    next_default
+                        .as_ref()
+                        .map(|a| (a.id.as_str(), a.email.as_str())),
                 )?;
                 let mut message = format!("signed out of {provider} as {email}");
-                if let Some(profile) = promote {
+                if let Some(profile) = next_default {
                     message = format!("{provider} now uses {}", profile.email);
                 }
                 if screen != Screen::Home {
@@ -109,6 +115,7 @@ pub fn run(screen: Screen) -> io::Result<()> {
                 });
             }
             Outcome::Logout { provider, account } => {
+                eprintln!("Signing out of {provider} as {}…", account.email);
                 let replacement = Accounts::new(&AppPaths::discover()?, provider)
                     .logout_with_replacement(Some(&account.id))?;
                 let mut message = format!("signed out of {provider} as {}", account.email);

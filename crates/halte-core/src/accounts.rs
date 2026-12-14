@@ -25,6 +25,8 @@ pub enum LoginStatus {
 pub enum Launch<'a> {
     /// Follow the saved selection and automatic switching policy.
     Default,
+    /// Follow the saved selection without rewriting existing Codex transcripts.
+    Shim,
     /// Select a managed profile by ID or email.
     Account(&'a str),
     /// Inherit the original environment.
@@ -133,19 +135,20 @@ impl Accounts {
     /// Start the official login flow and save a new managed profile.
     ///
     /// The first login becomes the default unless native mode was selected explicitly.
-    /// When Codex confirms its local CLI is signed out, move the first login
-    /// there too. The returned ID still identifies the retained profile.
     ///
     /// # Errors
     ///
     /// The store is busy, authentication failed, the email already exists or saving failed.
     pub fn login(&self, method: SignIn) -> io::Result<Profile> {
+        let _lock = self.store.lock()?;
+        self.register_login(method, &[])
+    }
+
+    fn register_login(&self, method: SignIn, claude_options: &[OsString]) -> io::Result<Profile> {
         // Two concurrent logins could otherwise pass the duplicate check
         // before either one publishes its metadata.
-        let _lock = self.store.lock()?;
-        let mut activate = false;
-        let profile = self.store.create(|path| {
-            let email = self.provider.login(path, method)?;
+        self.store.create(|path| {
+            let email = self.provider.login(path, method, claude_options)?;
             let existing = self.list()?;
             if existing
                 .iter()
@@ -153,21 +156,60 @@ impl Accounts {
             {
                 return Err(AccountError::Duplicate.into());
             }
-            match self.provider.native_email() {
-                Ok(Some(native)) if native.eq_ignore_ascii_case(&email) => {
-                    return Err(AccountError::SystemLogin.into());
-                }
-                Ok(None) => activate = self.provider == Provider::Codex && existing.is_empty(),
-                _ => {}
+            if self
+                .provider
+                .native_email()
+                .ok()
+                .flatten()
+                .is_some_and(|native| native.eq_ignore_ascii_case(&email))
+            {
+                return Err(AccountError::SystemLogin.into());
             }
             Ok(email)
-        })?;
-        if activate {
-            self.activate_codex(&profile).map_err(|e| {
-                io::Error::other(format!("Codex login saved, but local activation failed: {e}. Check codex login status and halte current codex"))
-            })?;
+        })
+    }
+
+    /// Run a subscription login in a new home and select it after identity checks.
+    ///
+    /// # Errors
+    ///
+    /// Authentication failed, the account already exists or storage is unavailable.
+    pub fn login_and_select(&self, method: SignIn, claude_options: &[OsString]) -> io::Result<()> {
+        let _lock = self.store.lock()?;
+        let profile = self.register_login(method, claude_options)?;
+        if !profile.is_default {
+            self.store.select(&profile.id)?;
         }
-        Ok(profile)
+        Ok(())
+    }
+
+    /// Save a managed default locally or verify a system email before selecting it.
+    ///
+    /// # Errors
+    ///
+    /// The profile is unavailable, ambiguous or the selection cannot be saved.
+    pub fn select(&self, selector: &str) -> io::Result<()> {
+        let _lock = self.store.lock()?;
+        let profile = match self.resolve(selector) {
+            Err(e)
+                if e.get_ref().and_then(|e| e.downcast_ref::<AccountError>())
+                    == Some(&AccountError::Unknown)
+                    && crate::profile::valid_email(selector) =>
+            {
+                if self
+                    .system_login()
+                    .ok()
+                    .flatten()
+                    .is_some_and(|email| email.eq_ignore_ascii_case(selector))
+                {
+                    return self.store.select_native();
+                }
+                return Err(e);
+            }
+            result => result?,
+        };
+        self.store.data_dir(&profile)?;
+        self.store.select(&profile.id)
     }
 
     pub(crate) fn resolve(&self, selector: &str) -> io::Result<Profile> {
@@ -199,15 +241,21 @@ impl Accounts {
 
     /// Run the provider with its saved selection or a one-off override.
     /// On Unix, success replaces this process with the provider via `exec`.
-    /// Automatic switching can save a new default only for [`Launch::Default`].
+    /// Automatic switching can save a new default for default and shim launches.
     /// Explicit selections leave the saved default unchanged.
     ///
     /// # Errors
     ///
     /// The selection is invalid, profile data is missing or the CLI cannot start.
     pub fn launch(&self, target: Launch<'_>, args: &[OsString]) -> io::Result<()> {
+        // Package updates must work even when the selected profile is unavailable.
+        if matches!(args.first().and_then(|s| s.to_str()), Some("update"))
+            || (self.provider == Provider::Claude && args.first().is_some_and(|s| s == "upgrade"))
+        {
+            return self.provider.launch(None, args);
+        }
         let data = match target {
-            Launch::Default => self.launch_data(args)?,
+            Launch::Default | Launch::Shim => self.launch_data(args)?,
             Launch::Native => None,
             Launch::Account(selector) => {
                 let profile = self.resolve(selector)?;
@@ -215,7 +263,7 @@ impl Accounts {
             }
         };
         #[cfg(unix)]
-        if self.provider == Provider::Codex {
+        if self.provider == Provider::Codex && !matches!(target, Launch::Shim) {
             self.share_codex_sessions();
         }
         self.provider.launch(data.as_deref(), args)
@@ -276,7 +324,7 @@ impl Accounts {
     }
 
     /// Sign out the original CLI only if it still reports the confirmed email.
-    /// Always promote the next distinct login. Recheck the displayed choice under lock.
+    /// Recheck the proposed Halte default under the lock.
     ///
     /// # Errors
     ///
@@ -297,10 +345,6 @@ impl Accounts {
                 "replacement changed, refresh the account list",
             ));
         }
-        if let Some(profile) = &candidate {
-            self.check_candidate(profile)?;
-        }
-        let was_default = self.current()?.is_none();
         if !self
             .provider
             .native_email()?
@@ -311,14 +355,9 @@ impl Accounts {
             ));
         }
         self.provider.logout(None)?;
-        self.replace_default(was_default)?;
         self.remember_system_login(None)?;
         if let Some(profile) = candidate {
-            self.install_login(&profile).map_err(|e| {
-                io::Error::other(format!(
-                    "signed out, but could not activate the next login: {e}"
-                ))
-            })?;
+            self.store.select(&profile.id)?;
         }
         Ok(())
     }

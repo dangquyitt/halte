@@ -9,7 +9,7 @@ use crate::cli::{Cli, Command, Mode};
 use crate::look::{Look, Tone};
 use crate::pretty;
 use clap::CommandFactory;
-use halte_core::accounts::{Accounts, Launch};
+use halte_core::accounts::{Accounts, Launch, SignIn};
 use halte_core::overview::{Overview, overview};
 use halte_core::paths::AppPaths;
 use halte_core::provider::Provider;
@@ -31,6 +31,7 @@ pub fn execute(command: Command, account: Option<&str>, out: &mut impl Write) ->
     let look = Look::detect();
     let target = account.map_or(Launch::Default, Launch::Account);
     match command {
+        Command::Setup => crate::shims::setup(out),
         Command::Codex(forward) => launch(Provider::Codex, target, &forward.args),
         Command::Claude(forward) => launch(Provider::Claude, target, &forward.args),
         Command::Use {
@@ -45,14 +46,10 @@ pub fn execute(command: Command, account: Option<&str>, out: &mut impl Write) ->
             if native {
                 accounts.select_native()
             } else {
-                let synced = accounts.select(&required(
+                accounts.select(&required(
                     selector,
                     "specify an email, a profile ID or --native",
-                )?)?;
-                if !synced {
-                    eprintln!("Local CLI unavailable. Only the Halte default changed.");
-                }
-                Ok(())
+                )?)
             }
         }
         Command::Current {
@@ -158,7 +155,39 @@ fn current(snapshots: &[Overview], look: Look, out: &mut impl Write) -> io::Resu
 }
 
 pub fn launch(provider: Provider, target: Launch<'_>, args: &[OsString]) -> io::Result<()> {
-    Accounts::new(&AppPaths::discover()?, provider).launch(target, args)
+    let paths = AppPaths::discover()?;
+    let accounts = Accounts::new(&paths, provider);
+    if matches!(target, Launch::Shim | Launch::Default)
+        && let Some((method, options)) = subscription_login(provider, args)
+    {
+        paths.ensure_directories()?;
+        return accounts.login_and_select(method, options);
+    }
+    accounts.launch(target, args)
+}
+
+fn subscription_login(provider: Provider, args: &[OsString]) -> Option<(SignIn, &[OsString])> {
+    match (provider, args) {
+        (Provider::Codex, [cmd]) if cmd == "login" => Some((SignIn::Browser, &[])),
+        (Provider::Codex, [cmd, flag]) if cmd == "login" && flag == "--device-auth" => {
+            Some((SignIn::Link, &[]))
+        }
+        (Provider::Claude, args) => {
+            let options = match args {
+                [cmd, rest @ ..] if cmd == "login" => rest,
+                [auth, cmd, rest @ ..] if auth == "auth" && cmd == "login" => rest,
+                _ => return None,
+            };
+            if options
+                .iter()
+                .any(|a| a == "--help" || a == "-h" || a == "--console")
+            {
+                return None;
+            }
+            Some((SignIn::Browser, options))
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]

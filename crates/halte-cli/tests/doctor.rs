@@ -20,7 +20,8 @@ fn doctor_checks_path_and_storage_without_creating_profiles() -> std::io::Result
             .output()
     };
     let report = run(&["doctor", "codex"])?;
-    assert!(report.status.success(), "{report:?}");
+    assert!(!report.status.success(), "{report:?}");
+    assert!(String::from_utf8_lossy(&report.stdout).contains("run halte setup"));
     assert!(String::from_utf8_lossy(&report.stdout).contains("ok\tcodex\t"));
     let all = run(&["doctor"])?;
     assert!(!all.status.success());

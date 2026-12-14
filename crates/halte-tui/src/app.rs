@@ -249,7 +249,7 @@ pub enum Outcome {
     LogoutNative {
         provider: Provider,
         email: String,
-        promote: Option<Account>,
+        next_default: Option<Account>,
     },
     Logout {
         provider: Provider,
@@ -366,8 +366,6 @@ impl App {
         if let Native::Cached(email) | Native::Email(email) = &section.native
             && (!merge || duplicate.is_none() || section.effective.is_none())
         {
-            // A login changes storage when it becomes the default. Keep its row
-            // ordered by email so the marker moves, not the account.
             let position =
                 items.partition_point(|item| matches!(item, Item::Active(a) if &a.email <= email));
             items.insert(position, Item::Native);
@@ -468,16 +466,6 @@ impl App {
         }
     }
 
-    pub fn focus_native(&mut self, provider: Provider) {
-        if let Some(index) = self
-            .entries()
-            .iter()
-            .position(|e| e.provider == provider && e.item == Item::Native)
-        {
-            self.cursor = index;
-        }
-    }
-
     pub fn focus_account(&mut self, provider: Provider, id: &str) {
         self.navigated = self
             .section(provider)
@@ -557,12 +545,7 @@ impl App {
         if let Effect::Exit(Outcome::Run {
             provider,
             target: Target::Native,
-        })
-        | Effect::SetDefault {
-            provider,
-            target: Target::Native,
-            ..
-        } = &effect
+        }) = &effect
             && let Some(Native::Cached(email)) = self.section(*provider).map(|s| &s.native)
         {
             self.pending = Some((*provider, email.clone(), effect));
@@ -640,11 +623,11 @@ impl App {
                     Confirmation::SignOut(provider, account) => {
                         Effect::Exit(Outcome::Logout { provider, account })
                     }
-                    Confirmation::SignOutNative(provider, account, promote) => {
+                    Confirmation::SignOutNative(provider, account, next_default) => {
                         Effect::Exit(Outcome::LogoutNative {
                             provider,
                             email: account.email,
-                            promote,
+                            next_default,
                         })
                     }
                     Confirmation::Remove(entry) => self.removal(entry),
@@ -778,7 +761,7 @@ impl App {
                     .section(entry.provider)
                     .and_then(Section::native_account)
                 {
-                    let promote = self
+                    let next_default = self
                         .section(entry.provider)
                         .and_then(|s| {
                             s.active
@@ -790,7 +773,7 @@ impl App {
                     self.confirm = Some(Confirmation::SignOutNative(
                         entry.provider,
                         account,
-                        promote,
+                        next_default,
                     ));
                 }
                 Effect::Stay
@@ -1159,7 +1142,7 @@ mod tests {
     }
 
     #[test]
-    fn native_logout_has_no_skip_promotion_key() {
+    fn native_logout_ignores_unrelated_keys() {
         let mut app = app(Screen::Home);
         app.cursor = 2;
         app.key(KeyCode::Char('o'));
@@ -1179,7 +1162,7 @@ mod tests {
             Effect::Exit(Outcome::LogoutNative {
                 provider: Provider::Codex,
                 email: "local@example.com".into(),
-                promote: Some(account("b")),
+                next_default: Some(account("b")),
             })
         );
         assert_eq!(
@@ -1218,6 +1201,22 @@ mod tests {
         assert!(matches!(app.selected().unwrap().item, Item::Retained(_)));
         app.key(KeyCode::Char('s'));
         assert_eq!(app.selected().unwrap().item, Item::SignIn);
+    }
+
+    #[test]
+    fn space_selects_native_without_waiting_for_the_background_probe() {
+        let mut app = app(Screen::Home);
+        app.set_native(Provider::Codex, Native::Cached("local@example.com".into()));
+        app.cursor = 2;
+        assert_eq!(
+            app.handle_key(KeyEvent::from(KeyCode::Char(' '))).unwrap(),
+            Effect::SetDefault {
+                provider: Provider::Codex,
+                target: Target::Native,
+                exit: false
+            }
+        );
+        assert_eq!(app.resume_verified(Provider::Codex), None);
     }
 
     #[test]
