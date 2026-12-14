@@ -154,7 +154,7 @@ impl Accounts {
                 ),
             },
         };
-        if conversation && self.enabled("auto")? {
+        if conversation && self.auto_enabled()? {
             profile = self.choose_available(profile)?;
         }
         self.prepare_profile(&profile, true).map(Some)
@@ -169,14 +169,6 @@ impl Accounts {
         #[cfg(unix)]
         self.share_native(profile, &data, follow_default)?;
         Ok(data)
-    }
-
-    pub(crate) fn enabled(&self, option: &str) -> io::Result<bool> {
-        match fs::read_to_string(self.options.with_extension(option)) {
-            Ok(value) => Ok(value == "on"),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(e) => Err(e),
-        }
     }
 }
 

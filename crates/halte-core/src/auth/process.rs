@@ -13,7 +13,9 @@ impl Provider {
         let path = std::env::var_os("PATH")
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "missing PATH"))?;
         // A development build must also skip shims pointing to an installed build.
-        let shims = std::env::var_os("HOME").map(|home| Path::new(&home).join(".halte/shims"));
+        let shims = crate::paths::AppPaths::home()
+            .ok()
+            .map(|home| home.join("shims"));
         let mut blocked = false;
         for dir in std::env::split_paths(&path) {
             if shims.as_ref() == Some(&dir) {

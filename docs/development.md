@@ -8,7 +8,7 @@ cargo build --locked
 ./target/debug/halte config
 ```
 
-The debug binary uses the same [storage directories](storage.md#platform-directories) as an installed copy. Use the test fixtures for login, logout and removal scenarios.
+The debug binary uses the same [storage directories](storage.md#halte-home) as an installed copy. Use the test fixtures for login, logout and removal scenarios.
 
 ## Follow a launch
 

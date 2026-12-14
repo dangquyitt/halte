@@ -39,10 +39,7 @@ impl Accounts {
     pub(crate) fn remember_system_login(&self, email: Option<&str>) -> io::Result<()> {
         let path = self.options.with_extension("system");
         if self.cached_system_login().as_deref() != email || email.is_none() {
-            match std::fs::remove_file(self.options.with_extension("quota")) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-                _ => {}
-            }
+            self.clear_snapshot("native")?;
         }
         match email {
             Some(email) => crate::storage::save(&path, email)?,

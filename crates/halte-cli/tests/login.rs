@@ -173,12 +173,16 @@ fn isolated_subscription_logins() {
     }
     assert_eq!(run(&["auth", "list", "--json"], "", true), before);
 
-    // Profiles created by older versions can still share an email.
+    // Ambiguous email selectors require an explicit profile ID.
     let id = "0123456789abcdef0123456789abcdef";
-    let legacy = accounts.join("codex").join(id);
-    fs::create_dir_all(legacy.join("data")).unwrap();
-    fs::write(legacy.join("data/email"), "a@example.com").unwrap();
-    fs::write(legacy.join("account.json"), r#"{"email":"a@example.com"}"#).unwrap();
+    let duplicate = accounts.join("codex").join(id);
+    fs::create_dir_all(duplicate.join("data")).unwrap();
+    fs::write(duplicate.join("data/email"), "a@example.com").unwrap();
+    fs::write(
+        duplicate.join("account.json"),
+        r#"{"email":"a@example.com"}"#,
+    )
+    .unwrap();
     assert!(run(&["auth", "list", "codex", "--ids"], "", true).contains(id));
     run(&["use", "codex", "a@example.com"], "", false);
     assert_eq!(run(&["codex"], "", true), "b@example.com");

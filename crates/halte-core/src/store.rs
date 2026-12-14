@@ -15,7 +15,6 @@ struct Metadata {
     email: String,
 }
 
-// Preserve the existing on-disk selection format.
 pub(super) const NATIVE: &str = "--native";
 
 pub(super) struct Store {
@@ -133,19 +132,14 @@ fn selected_id(active_file: &Path) -> io::Result<Option<String>> {
     }
 }
 
-/// Resolve only a direct child of the provider directory. Legacy profiles use
-/// an email as their ID. New profiles use a random 128-bit hexadecimal ID.
+/// Profiles use a random 128-bit hexadecimal ID.
 fn read_profile(
     directory: &Path,
     id: String,
     is_default: bool,
     state: ProfileState,
 ) -> io::Result<Option<Profile>> {
-    if Path::new(&id).file_name() != Some(id.as_ref()) {
-        return Ok(None);
-    }
-    let legacy = profile::valid_email(&id);
-    if !(legacy || (id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit()))) {
+    if id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Ok(None);
     }
     let root = directory.join(&id);
@@ -154,25 +148,19 @@ fn read_profile(
     {
         return Ok(None);
     }
-    let email = if legacy {
-        id.clone()
-    } else {
-        let bytes = match fs::read(root.join("account.json")) {
-            Ok(bytes) => bytes,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e),
-        };
-        let info: Metadata = serde_json::from_slice(&bytes).map_err(|_| {
-            io::Error::new(io::ErrorKind::InvalidData, "invalid account.json metadata")
-        })?;
-        if !profile::valid_email(&info.email) {
-            return Err(io::Error::other("invalid email in profile metadata"));
-        }
-        info.email
+    let bytes = match fs::read(root.join("account.json")) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
     };
+    let info: Metadata = serde_json::from_slice(&bytes)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid account.json metadata"))?;
+    if !profile::valid_email(&info.email) {
+        return Err(io::Error::other("invalid email in profile metadata"));
+    }
     Ok(Some(Profile {
         id,
-        email,
+        email: info.email,
         is_default,
     }))
 }

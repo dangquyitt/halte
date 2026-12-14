@@ -28,6 +28,7 @@ mod profile;
 pub mod provider;
 pub mod quota;
 mod sessions;
+mod settings;
 mod shared;
 mod storage;
 mod store;

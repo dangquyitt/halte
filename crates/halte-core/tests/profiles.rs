@@ -11,21 +11,27 @@ fn reads_profiles_without_touching_real_accounts() -> io::Result<()> {
     let active = dir.join("selected");
     assert!(list_profiles(&dir, &active)?.is_empty());
 
-    fs::create_dir_all(dir.join("z+work@example.com"))?;
-    fs::create_dir(dir.join("a@example.com"))?;
+    let work = "11111111111111111111111111111111";
+    let personal = "22222222222222222222222222222222";
+    for (id, email) in [(work, "z+work@example.com"), (personal, "a@example.com")] {
+        let profile = dir.join(id);
+        fs::create_dir_all(&profile)?;
+        fs::write(
+            profile.join("account.json"),
+            serde_json::json!({"email": email}).to_string(),
+        )?;
+    }
     for ignored in [
         ".cache",
         "work",
-        "@example.com",
-        "bad@",
-        "a@b@c",
-        "a\tb@example.com",
+        "other@example.com",
+        "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
     ] {
         fs::create_dir(dir.join(ignored))?;
     }
     assert!(list_profiles(&dir, &active)?.iter().all(|p| !p.is_default));
 
-    fs::write(&active, "z+work@example.com\n")?;
+    fs::write(&active, work)?;
     let profiles = list_profiles(&dir, &active)?;
     fs::remove_dir_all(dir)?;
 
@@ -33,12 +39,12 @@ fn reads_profiles_without_touching_real_accounts() -> io::Result<()> {
         profiles,
         vec![
             Profile {
-                id: "a@example.com".into(),
+                id: personal.into(),
                 email: "a@example.com".into(),
                 is_default: false
             },
             Profile {
-                id: "z+work@example.com".into(),
+                id: work.into(),
                 email: "z+work@example.com".into(),
                 is_default: true
             },

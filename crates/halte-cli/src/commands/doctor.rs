@@ -118,9 +118,7 @@ pub(super) fn execute(
 fn integration(provider: Provider) -> io::Result<std::path::PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let exe = env::current_exe()?.canonicalize()?;
-    let link = crate::shell::home()?
-        .join(".halte/shims")
-        .join(provider.as_str());
+    let link = AppPaths::home()?.join("shims").join(provider.as_str());
     if !link.is_symlink() || link.canonicalize().ok().as_ref() != Some(&exe) {
         return Err(io::Error::other(
             "missing or incorrect link, run halte setup",
@@ -135,7 +133,7 @@ fn integration(provider: Provider) -> io::Result<std::path::PathBuf> {
         });
     if first.and_then(|p| p.canonicalize().ok()) != Some(exe) {
         return Err(io::Error::other(
-            "open a new terminal or put ~/.halte/shims first on PATH",
+            "open a new terminal or put the Halte shims first on PATH",
         ));
     }
     Ok(link)

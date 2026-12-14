@@ -1,4 +1,4 @@
-//! Add and remove only known Halte startup lines, including earlier zsh setups.
+//! Add and remove Halte startup blocks.
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
@@ -6,21 +6,19 @@ use std::{
 
 const POSIX: &str = r#"# >>> halte >>>
 case "$PATH" in
-  "$HOME/.halte/shims"|"$HOME/.halte/shims:"*) ;;
-  *) export PATH="$HOME/.halte/shims:$PATH" ;;
+  "${HALTE_HOME:-$HOME/.halte}/shims"|"${HALTE_HOME:-$HOME/.halte}/shims:"*) ;;
+  *) export PATH="${HALTE_HOME:-$HOME/.halte}/shims:$PATH" ;;
 esac
 # <<< halte <<<
 "#;
 const FISH: &str = r#"# >>> halte >>>
-fish_add_path --path --move "$HOME/.halte/shims"
+if test -n "$HALTE_HOME"
+    fish_add_path --path --move "$HALTE_HOME/shims"
+else
+    fish_add_path --path --move "$HOME/.halte/shims"
+end
 # <<< halte <<<
 "#;
-const OLD_ZSH: &str = r#"# Halte account shims
-if [[ -d "$HOME/.halte/shims" ]]; then
-  path=("$HOME/.halte/shims" "${(@)path:#$HOME/.halte/shims}")
-fi
-"#;
-const OLD_EXPORT: &str = "export PATH=\"$HOME/.halte/shims:$PATH\"\n";
 
 pub fn home() -> io::Result<PathBuf> {
     env::var_os("HOME")
@@ -58,7 +56,7 @@ fn strip(text: &str) -> String {
     let mut result = String::new();
     let mut rest = text;
     while !rest.is_empty() {
-        if let Some(tail) = [POSIX, FISH, OLD_ZSH, OLD_EXPORT]
+        if let Some(tail) = [POSIX, FISH]
             .iter()
             .find_map(|block| rest.strip_prefix(block))
         {
@@ -122,7 +120,7 @@ mod tests {
     use super::*;
     #[test]
     fn removes_only_exact_integration_lines() {
-        let script = format!("keep\n{OLD_ZSH}{POSIX}{FISH}{OLD_EXPORT}# {OLD_EXPORT}tail");
-        assert_eq!(strip(&script), format!("keep\n# {OLD_EXPORT}tail"));
+        let script = format!("keep\n{POSIX}{FISH}# {POSIX}tail");
+        assert_eq!(strip(&script), format!("keep\n# {POSIX}tail"));
     }
 }
