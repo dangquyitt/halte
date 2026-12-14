@@ -52,14 +52,23 @@ pub fn execute(command: Command, account: Option<&str>, out: &mut impl Write) ->
                 )?)
             }
         }
-        Command::Current {
-            provider: Some(provider),
-        } => {
-            let profile = Accounts::new(&AppPaths::discover()?, provider).current()?;
-            writeln!(out, "{}", crate::output::selected_email(profile.as_ref()))
-        }
-        Command::Current { provider: None } => {
-            current(&overview(&AppPaths::discover()?)?, look, out)
+        Command::Current { provider } => {
+            let paths = AppPaths::discover()?;
+            if !look.pretty
+                && let Some(provider) = provider
+            {
+                let profile = Accounts::new(&paths, provider).current()?;
+                return writeln!(out, "{}", crate::output::selected_email(profile.as_ref()));
+            }
+            let snapshots = match provider {
+                Some(provider) => vec![Accounts::new(&paths, provider).overview()?],
+                None => overview(&paths)?,
+            };
+            current(&snapshots, look, out, |provider| {
+                Accounts::new(&paths, provider)
+                    .cached_system_login()
+                    .or_else(|| provider.native_email().ok().flatten())
+            })
         }
         Command::Doctor { provider } => {
             doctor::execute(provider, &AppPaths::discover()?, look, out)
@@ -112,7 +121,12 @@ pub fn execute(command: Command, account: Option<&str>, out: &mut impl Write) ->
     }
 }
 
-fn current(snapshots: &[Overview], look: Look, out: &mut impl Write) -> io::Result<()> {
+fn current(
+    snapshots: &[Overview],
+    look: Look,
+    out: &mut impl Write,
+    login: impl Fn(Provider) -> Option<String>,
+) -> io::Result<()> {
     for snapshot in snapshots {
         let provider = snapshot.provider;
         let selected = snapshot
@@ -127,28 +141,31 @@ fn current(snapshots: &[Overview], look: Look, out: &mut impl Write) -> io::Resu
             )?;
             continue;
         }
-        pretty::heading(out, look, provider, "")?;
-        let mut rows: Vec<pretty::TreeRow> = snapshot
-            .active
-            .iter()
-            .map(|p| {
-                let is_selected = snapshot.effective.as_ref() == Some(&p.id);
-                pretty::TreeRow {
-                    label: p.email.clone(),
-                    selected: is_selected,
+        let mut accounts = std::collections::BTreeMap::new();
+        let mut add = |email: &str, selected: bool| {
+            let row = accounts
+                .entry(email.to_ascii_lowercase())
+                .or_insert_with(|| pretty::TreeRow {
+                    label: email.to_owned(),
+                    selected: false,
                     tags: vec![],
                     detail: None,
-                }
-            })
-            .collect();
-        if snapshot.effective.is_none() {
-            rows.push(pretty::TreeRow {
-                label: "system login".into(),
-                selected: true,
-                tags: vec![],
-                detail: None,
-            });
+                });
+            row.selected |= selected;
+        };
+        for profile in &snapshot.active {
+            add(
+                &profile.email,
+                snapshot.effective.as_ref() == Some(&profile.id),
+            );
         }
+        if let Some(email) = login(provider) {
+            add(&email, snapshot.effective.is_none());
+        }
+        let rows: Vec<_> = accounts.into_values().collect();
+        let count = rows.len();
+        let noun = if count == 1 { "account" } else { "accounts" };
+        pretty::heading(out, look, provider, &format!("{count} {noun}"))?;
         pretty::tree(out, look, &rows)?;
     }
     Ok(())
@@ -218,7 +235,7 @@ mod tests {
 
     fn render(snapshots: &[Overview], look: Look) -> String {
         let mut out = Vec::new();
-        current(snapshots, look, &mut out).unwrap();
+        current(snapshots, look, &mut out, |_| None).unwrap();
         String::from_utf8(out).unwrap()
     }
 
@@ -239,10 +256,10 @@ mod tests {
                 "pretty",
                 pretty,
                 concat!(
-                    "codex\n",
+                    "codex  2 accounts\n",
                     "├── ● one@example.com\n",
                     "└── ○ two@example.com\n",
-                    "claude\n",
+                    "claude  2 accounts\n",
                     "├── ● one@example.com\n",
                     "└── ○ two@example.com\n",
                 ),
@@ -251,5 +268,39 @@ mod tests {
         for (name, look, expected) in cases {
             assert_eq!(render(&snapshots, look), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn current_counts_unique_emails_and_marks_the_selected_login() {
+        let mut snap = snapshot(Provider::Codex);
+        let show = |snapshot: &Overview, login: Option<&str>| {
+            let mut out = Vec::new();
+            current(
+                std::slice::from_ref(snapshot),
+                Look {
+                    pretty: true,
+                    color: false,
+                },
+                &mut out,
+                |_| login.map(str::to_owned),
+            )
+            .unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        let managed = show(&snap, Some("three@example.com"));
+        assert!(managed.contains("3 accounts"));
+        assert!(managed.contains("○ three@example.com"));
+        snap.effective = None;
+        let native = show(&snap, Some("TWO@example.com"));
+        assert_eq!(
+            native,
+            "codex  2 accounts\n├── ○ one@example.com\n└── ● two@example.com\n"
+        );
+        snap.active.clear();
+        assert_eq!(show(&snap, None), "codex  0 accounts\n");
+        assert_eq!(
+            show(&snap, Some("me@example.com")),
+            "codex  1 account\n└── ● me@example.com\n"
+        );
     }
 }

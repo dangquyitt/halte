@@ -99,7 +99,7 @@ pub enum Command {
         #[arg(long, requires = "provider", conflicts_with = "selector")]
         native: bool,
     },
-    /// Show saved defaults for all providers or print one email or native
+    /// List accounts by provider and mark the selected account
     #[command(after_help = "Examples:\n  halte current\n  halte current codex")]
     Current {
         /// Print only this provider's selection
