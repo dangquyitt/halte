@@ -39,6 +39,24 @@ done
 if PATH="$HOME/.halte/shims" codex; then exit 1; else test "$?" = 127; fi
 halte doctor
 test "$(grep -c '^# >>> halte >>>' "$HOME/.zshrc")" = 1
+data=$(halte config | awk -F '\t' '$1=="data" {print $2}')
+test -d "$data/accounts"
+ln -s "$HOME/.codex" "$data/linked-home"
+mkdir -p "$HOME/.codex/sessions"
+echo keep > "$HOME/.codex/sessions/history"
+if halte uninstall </dev/null; then exit 1; fi
+test -e "$HOME/bin/halte"
+test -L "$HOME/.halte/shims/codex"
+halte uninstall --yes
+test ! -e "$HOME/bin/halte"
+test ! -d "$HOME/.halte"
+test ! -d "$data"
+test "$(cat "$HOME/.codex/sessions/history")" = keep
+test "$(cat "$HOME/.zshrc")" = "echo keep"
+for p in codex claude; do
+    test -x "$HOME/$p"
+    test "$(cat "$HOME/.$p/auth.json")" = original@example.com
+done
 "#,
     );
 }

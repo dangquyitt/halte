@@ -87,6 +87,12 @@ pub enum Command {
     Auth(Auth),
     /// Configure shell integration and detect existing accounts
     Setup,
+    /// Remove Halte, its shell integration and all local Halte profiles and settings
+    Uninstall {
+        /// Confirm permanent removal, including managed logins
+        #[arg(short, long)]
+        yes: bool,
+    },
     /// Set the default for Halte and its shims
     #[command(
         after_help = "Examples:\n  halte use codex work@example.com\n  halte use claude --native"

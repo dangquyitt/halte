@@ -42,6 +42,12 @@ This integration covers subscription sign-ins. API keys, Claude Console, in-sess
 
 Managed profiles [share history](storage.md#shared-history). Only explicit Codex launches through the picker or `halte codex` apply the [session metadata rewrite](storage.md#codex-sessions-from-every-account). A plain shim launch leaves existing transcript contents alone.
 
+### Uninstall
+
+Close sessions using Halte profiles and run `halte uninstall` from your installed copy. It asks for confirmation. **Confirming permanently deletes Halte profiles, private logins, isolated backups, settings, state and caches.** Use `--yes` only when you intend to skip that prompt. It also removes the installed binary, links and recognized shell configuration. Cargo installations use `cargo uninstall` and require Cargo on PATH.
+
+The original Codex and Claude CLIs, their home directories, shared history, external Keychain entries and remote sessions remain. Open a new shell afterward.
+
 In a terminal, `halte current` includes the last known login from each original CLI and checks the CLI if no cached email is available. Press **r** in the picker to refresh after signing in or out externally. Redirected output lists the saved default per provider as TSV. With a single provider it prints just the email or `native`.
 
 ## Interactive screen
