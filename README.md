@@ -24,6 +24,8 @@ halte setup
 
 Open a new terminal and run `halte doctor`. If you only use one provider, run `halte doctor codex` or `halte doctor claude`. Setup updates the shell startup file and detects your existing logins. [Setup and troubleshooting](docs/cli.md#shims).
 
+To remove Halte, close sessions using its profiles and run `halte uninstall`. Confirming permanently deletes Halte’s managed accounts and private data. The original Codex and Claude installations and their home directories stay in place.
+
 ## Pick an account
 
 `halte setup` detects existing Codex and Claude subscription logins. Open `halte` or run `halte auth list` to see them. With shims active, `codex login`, `claude auth login` and the shorthand `claude login` add a new account and select it for future launches. To add a different account, press **a** or run the login command for your provider and follow the browser prompts. After signing in from the picker, press **Enter** to launch the new account.

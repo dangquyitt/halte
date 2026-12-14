@@ -102,6 +102,21 @@ pub fn setup() -> io::Result<PathBuf> {
     Ok(path)
 }
 
+pub fn uninstall() -> io::Result<()> {
+    for (name, path) in profiles(&home()?) {
+        let text = read(&path)?;
+        let next = strip(&text);
+        if next != text {
+            if name == "fish" && next.is_empty() {
+                fs::remove_file(path)?;
+            } else {
+                fs::write(path, next)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

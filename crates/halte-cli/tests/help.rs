@@ -74,6 +74,7 @@ fn invalid_help_and_missing_arguments_use_stderr() {
 fn retired_commands_are_rejected() {
     for args in [
         &["init"][..],
+        &["uninstall-shims"],
         &["run", "codex"],
         &["shell", "zsh"],
         &["shims", "dir"],
