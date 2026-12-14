@@ -132,15 +132,12 @@ impl Accounts {
     /// Enable or disable quota checks at managed launch.
     pub fn auto(&self, on: bool) -> io::Result<()> {
         let _lock = self.store.lock()?;
-        storage::save(
-            &self.options.with_extension("auto"),
-            if on { "on" } else { "off" },
-        )
+        crate::settings::set(&self.settings, &self.options, self.provider, on)
     }
 
     /// Report whether quota checks run before managed launches.
     pub fn auto_enabled(&self) -> io::Result<bool> {
-        self.enabled("auto")
+        crate::settings::enabled(&self.settings, self.provider)
     }
 
     /// Save and return usage for the launching Claude profile, independently of the default.
@@ -148,6 +145,7 @@ impl Accounts {
         if self.provider != Provider::Claude {
             return Err(io::Error::other("only Claude uses status line input"));
         }
+        crate::paths::private_tree(&self.cache)?;
         let dir = std::env::var_os("HALTE_PROFILE_DIR")
             .ok_or_else(|| io::Error::other("requires a managed Claude session"))?;
         let data = Path::new(&dir);
@@ -199,14 +197,14 @@ impl Accounts {
                 let account = codex::query(None, true)?
                     .ok_or_else(|| io::Error::other("the system Codex login is signed out"))?;
                 let windows = windows(&account["limits"], false)?;
-                self.save_snapshot(&self.options.with_extension("quota"), &windows)?;
+                self.save_snapshot(&self.cache.join("native.json"), &windows)?;
                 Ok(windows)
             }
             (profile, Provider::Claude) => {
                 let data = profile.map(|p| self.store.data_dir(&p)).transpose()?;
                 let path = match &data {
                     Some(data) => self.snapshot_path(data),
-                    None => self.options.with_extension("quota"),
+                    None => self.cache.join("native.json"),
                 };
                 self.claude_live(&path, data.as_deref())
             }
@@ -217,6 +215,7 @@ impl Accounts {
         if let Some(windows) = fresh_snapshot(path, LIVE_TTL_SECONDS) {
             return Ok(windows);
         }
+        crate::paths::private_tree(&self.cache)?;
         let backoff = path.with_extension("backoff");
         if let Some(until) = fs::read_to_string(&backoff)
             .ok()
@@ -239,6 +238,7 @@ impl Accounts {
     }
 
     fn save_snapshot(&self, path: &Path, windows: &[Window]) -> io::Result<()> {
+        crate::paths::private_tree(&self.cache)?;
         let snapshot = Snapshot {
             observed: now(),
             windows: windows.to_vec(),
@@ -246,11 +246,24 @@ impl Accounts {
         storage::save(path, &serde_json::to_string(&snapshot)?)
     }
 
+    pub(crate) fn clear_snapshot(&self, id: &str) -> io::Result<()> {
+        for ext in ["json", "backoff"] {
+            match std::fs::remove_file(self.cache.join(format!("{id}.{ext}"))) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     fn snapshot_path(&self, data: &Path) -> std::path::PathBuf {
-        data.with_file_name(match self.provider {
-            Provider::Codex => "quota.json",
-            Provider::Claude => "usage.json",
-        })
+        let id = data
+            .parent()
+            .and_then(Path::file_name)
+            .expect("validated profile home");
+        let mut name = id.to_os_string();
+        name.push(".json");
+        self.cache.join(name)
     }
 
     /// Return the last usage saved for the selected profile without contacting the provider.
@@ -276,7 +289,7 @@ impl Accounts {
     fn read_cache(&self, profile: Option<Profile>) -> io::Result<Option<CachedQuota>> {
         let path = match profile {
             Some(profile) => self.snapshot_path(&self.store.data_dir(&profile)?),
-            None => self.options.with_extension("quota"),
+            None => self.cache.join("native.json"),
         };
         let Ok(raw) = fs::read(path) else {
             return Ok(None);
@@ -359,7 +372,7 @@ impl Accounts {
                 continue;
             }
             let _lock = self.store.lock()?;
-            if !self.enabled("auto")?
+            if !crate::settings::enabled(&self.settings, self.provider)?
                 || self.current()?.is_none_or(|p| p.id != current.id)
                 || !self.list()?.iter().any(|p| p.id == other.id)
             {

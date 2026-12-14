@@ -48,7 +48,7 @@ mkdir -p "$HOME/.codex/sessions/2026/12/13"
 session="$HOME/.codex/sessions/2026/12/13/rollout-a.jsonl"
 printf '%s\n' '{"type":"session_meta","payload":{"id":"a","account_scoped":true,"creator_user_id":"user-a"}}' '{"type":"event"}' > "$session"
 touch -t 202601010000 "$session"
-rm -f "$(halte config | awk -F '\t' '$1=="state" {print $2}')/active/codex.sessions"
+rm -f "$(halte config | awk -F '\t' '$1=="state" {print $2}')/codex.sessions"
 fresh_session="$HOME/.codex/sessions/2026/12/13/rollout-b.jsonl"
 cp "$session" "$fresh_session"
 test "$(halte codex)" = b@example.com
@@ -68,7 +68,7 @@ test "$(halte claude --continue)" = "prior chat:b@example.com"
 halte use codex a@example.com
 halte quota codex --json | grep -q '"used":100'
 data=$(halte config | awk -F '\t' '$1=="data" {print $2}')
-find "$data/accounts/codex" -name quota.json | grep -q .
+find "$data/cache/codex" -name "*.json" | grep -q .
 halte auto codex on
 test "$(halte --account a@example.com codex resume --last)" = "prior chat:a@example.com"
 test "$(EMAIL=expired halte codex)" = a@example.com

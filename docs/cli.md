@@ -28,9 +28,9 @@ Local Codex sessions use `--no-daemon` so a shared server cannot reuse an earlie
 
 ### Shims
 
-Run `halte setup` on Unix. It creates two symlinks in `~/.halte/shims` pointing to the installed Halte binary. It adds a marked PATH block to the startup file for zsh, bash, sh or fish. Repeating setup maintains one block. Open a new terminal and run `halte doctor`. Use `command -v codex` and `command -v claude` to check which executables your shell finds first. Aliases, shell functions, absolute paths and IDEs with a different PATH can bypass the shims.
+Run `halte setup` on Unix. It creates two symlinks in `~/.halte/shims` by default, pointing to the installed Halte binary. It adds a marked PATH block to the startup file for zsh, bash, sh or fish. Repeating setup maintains one block. Open a new terminal and run `halte doctor`. Use `command -v codex` and `command -v claude` to check which executables your shell finds first. Aliases, shell functions, absolute paths and IDEs with a different PATH can bypass the shims.
 
-**Space** and `halte use` save a profile ID locally. Each shim reads the current selection, prepares the profile environment and forwards arguments to the original CLI. Running sessions keep their existing environment. Select the system login with `--native`. After upgrading from a release that moved credentials, the account in the original CLI home remains available as the system login.
+**Space** and `halte use` save a profile ID locally. Each shim reads the current selection, prepares the profile environment and forwards arguments to the original CLI. Running sessions keep their existing environment. Select the system login with `--native`.
 
 Halte resolves the provider executable on each launch. After a Homebrew upgrade, reopen the CLI and run `halte doctor` if the command path changed. `codex update`, `claude update` and `claude upgrade` go directly to the provider without preparing a managed profile.
 
@@ -177,9 +177,9 @@ Switching never makes network requests for Claude. It uses only readings younger
 
 ## Diagnostics and completion
 
-`halte config [--json]` prints [storage paths](storage.md#platform-directories) without creating them. `halte --version` prints the installed version.
+`halte config [--json]` prints [storage paths](storage.md#halte-home) without creating directories. `halte --version` prints the installed version.
 
-Run `halte doctor codex` to check just Codex or `halte doctor` for both providers. The command checks that PATH reaches the Halte links before the provider executables, then checks local metadata, profile directories and storage permissions without creating directories. It exits with code 1 on a failed check.
+Run `halte doctor codex` to check just Codex or `halte doctor` for both providers. The command checks that PATH reaches the Halte links before the provider executables, then checks local metadata, profile directories and storage permissions. It exits with code 1 on a failed check.
 
 For completion in the current zsh session, initialize completion once if needed, then source the generated script.
 

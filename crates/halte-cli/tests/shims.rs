@@ -41,7 +41,7 @@ halte doctor
 test "$(grep -c '^# >>> halte >>>' "$HOME/.zshrc")" = 1
 data=$(halte config | awk -F '\t' '$1=="data" {print $2}')
 test -d "$data/accounts"
-ln -s "$HOME/.codex" "$data/linked-home"
+ln -s "$HOME/.codex" "$data/accounts/linked-home"
 mkdir -p "$HOME/.codex/sessions"
 echo keep > "$HOME/.codex/sessions/history"
 if halte uninstall </dev/null; then exit 1; fi

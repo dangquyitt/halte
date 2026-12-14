@@ -59,6 +59,8 @@ impl SignIn {
 pub struct Accounts {
     pub(crate) provider: Provider,
     pub(crate) store: Store,
+    pub(crate) cache: std::path::PathBuf,
+    pub(crate) settings: std::path::PathBuf,
     pub(crate) options: std::path::PathBuf,
 }
 
@@ -68,6 +70,8 @@ impl Accounts {
         Self {
             provider,
             store: Store::new(paths, provider),
+            cache: paths.cache.join(provider.as_str()),
+            settings: paths.config.join("config.toml"),
             options: paths.active().join(provider.as_str()),
         }
     }
@@ -291,6 +295,7 @@ impl Accounts {
         // Keep the lock through confirmation so another writer cannot change
         // which profile the user is about to delete.
         confirm(&profile)?;
+        self.clear_snapshot(&profile.id)?;
         self.store.remove(&profile)?;
         self.replace_default(profile.is_default)
     }

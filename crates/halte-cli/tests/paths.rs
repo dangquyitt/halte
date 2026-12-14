@@ -24,23 +24,10 @@ fn native_layout_and_profile_selection() -> std::io::Result<()> {
         output.stdout
     };
 
-    #[cfg(target_os = "macos")]
-    let (config, data, state, cache) = {
-        let app = home.join("Library/Application Support/com.halte.Halte");
-        (
-            app.clone(),
-            app.clone(),
-            app.join("state"),
-            home.join("Library/Caches/com.halte.Halte"),
-        )
-    };
-    #[cfg(target_os = "linux")]
-    let (config, data, state, cache) = (
-        home.join(".config/halte"),
-        home.join("custom data/halte"),
-        home.join(".local/state/halte"),
-        home.join(".cache/halte"),
-    );
+    let data = home.join(".halte");
+    let config = data.clone();
+    let state = data.join("state");
+    let cache = data.join("cache");
 
     let paths = String::from_utf8(run(&["config"])).unwrap();
     for (key, path) in [
@@ -67,15 +54,21 @@ fn native_layout_and_profile_selection() -> std::io::Result<()> {
     assert!(!home.exists());
     run(&["use", "codex", "--native"]);
     let accounts = data.join("accounts");
-    let active = state.join("active");
+    let active = state.clone();
     for path in [&accounts, &active, &config, &cache] {
         assert_eq!(fs::metadata(path)?.permissions().mode() & 0o777, 0o700);
     }
 
+    let id = "0123456789abcdef0123456789abcdef";
     for provider in ["codex", "claude"] {
-        fs::create_dir_all(accounts.join(provider).join("me@example.com"))?;
+        let profile = accounts.join(provider).join(id);
+        fs::create_dir_all(profile.join("data"))?;
+        fs::write(
+            profile.join("account.json"),
+            r#"{"email":"me@example.com"}"#,
+        )?;
     }
-    fs::write(active.join("codex"), "me@example.com")?;
+    fs::write(active.join("codex"), id)?;
     run(&["config"]);
     assert_eq!(
         run(&["auth", "list", "claude"]),
@@ -113,4 +106,37 @@ fn unknown_provider_is_a_usage_error() {
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
     assert!(String::from_utf8_lossy(&output.stderr).contains("unsupported provider"));
+}
+
+#[test]
+fn custom_home_and_auto_settings() -> std::io::Result<()> {
+    let home = std::env::temp_dir().join(format!("halte-custom-{}", std::process::id()));
+    fs::create_dir(&home)?;
+    let root = home.join(".halte");
+    let run = |args: &[&str], custom: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_halte"))
+            .env_clear()
+            .env("HOME", &home)
+            .env("HALTE_HOME", custom)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let custom = home.join("another store");
+    assert!(run(&["use", "codex", "--native"], &custom).status.success());
+    assert!(custom.join("config.toml").exists());
+    assert!(!run(&["config"], Path::new("relative")).status.success());
+    assert!(!root.exists());
+    assert_eq!(
+        fs::metadata(custom.join("config.toml"))?
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    assert_eq!(run(&["auto", "codex"], &custom).stdout, b"codex\toff\n");
+    assert!(run(&["auto", "claude", "on"], &custom).status.success());
+    assert_eq!(run(&["auto", "claude"], &custom).stdout, b"claude\ton\n");
+    assert_eq!(run(&["auto", "codex"], &custom).stdout, b"codex\toff\n");
+    fs::remove_dir_all(home)
 }

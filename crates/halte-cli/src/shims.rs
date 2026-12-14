@@ -10,9 +10,8 @@ mod unix {
     };
 
     pub(super) fn links(install: bool) -> io::Result<()> {
-        let home = crate::shell::home()?;
+        let base = halte_core::paths::AppPaths::home()?;
         let exe = env::current_exe()?.canonicalize()?;
-        let base = home.join(".halte");
         let dir = base.join("shims");
         for path in [&base, &dir] {
             if install {
@@ -71,10 +70,10 @@ pub fn setup(out: &mut impl Write) -> io::Result<()> {
     #[cfg(unix)]
     {
         use halte_core::{accounts::Accounts, paths::AppPaths, provider::Provider};
-        unix::links(true)?;
-        let profile = crate::shell::setup()?;
         let paths = AppPaths::discover()?;
         paths.ensure_directories()?;
+        unix::links(true)?;
+        let profile = crate::shell::setup()?;
         std::thread::scope(|scope| {
             for provider in Provider::ALL {
                 let accounts = Accounts::new(&paths, provider);
@@ -114,14 +113,8 @@ pub fn uninstall(yes: bool) -> io::Result<()> {
                 io::Error::other("run uninstall from the installed bin/halte executable")
             })?;
         let paths = AppPaths::discover()?;
-        // macOS shares config and data, and nests state inside data.
-        let mut roots = vec![paths.config, paths.cache];
-        if !paths.state.starts_with(&paths.data) {
-            roots.push(paths.state);
-        }
-        roots.push(paths.data);
-        roots.sort();
-        roots.dedup();
+        let base = paths.data.clone();
+        let roots = [paths.accounts(), paths.state.clone(), paths.cache.clone()];
         for path in &roots {
             if path.is_symlink()
                 || !path.is_absolute()
@@ -139,16 +132,13 @@ pub fn uninstall(yes: bool) -> io::Result<()> {
         }
         unix::links(false)?;
         crate::shell::uninstall()?;
-        let base = home.join(".halte");
-        for dir in [base.join("shims"), base] {
-            match fs::remove_dir(dir) {
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        io::ErrorKind::NotFound | io::ErrorKind::DirectoryNotEmpty
-                    ) => {}
-                result => result?,
-            }
+        match fs::remove_dir(paths.shims()) {
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::DirectoryNotEmpty
+                ) => {}
+            result => result?,
         }
         if let Some(root) = bin
             .parent()
@@ -178,6 +168,17 @@ pub fn uninstall(yes: bool) -> io::Result<()> {
                 }
                 Ok(()) => (),
             }
+        }
+        let config = base.join("config.toml");
+        if config.is_file() {
+            fs::remove_file(config)?;
+        }
+        match fs::remove_dir(&base) {
+            Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => {
+                eprintln!("Kept unrelated files under {}", base.display())
+            }
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
         }
         eprintln!("Halte removed. Open a new terminal to refresh PATH.");
         Ok(())
