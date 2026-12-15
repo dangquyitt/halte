@@ -46,6 +46,7 @@ Each successful login sets the new account as the default for that provider. Ope
 | Enter | Launch once with the highlighted account |
 | Space | Save it as the default and stay in the picker |
 | t | Toggle auto-switch for the highlighted provider. Only accounts in the same group can switch |
+| u | Open the usage table by day, week or month |
 | g | Manage history groups. **Space** or **Enter** selects, **r** renames and **D** deletes an empty group |
 | r / s | Refresh accounts and quota / toggle signed-out profiles |
 | ? / q | Show shortcuts / quit |
@@ -68,6 +69,6 @@ Place Halte options **before** the provider name. Everything after it goes to th
 
 - [CLI and keyboard reference](docs/cli.md) covers account management, scripting and troubleshooting.
 - [Quota and automatic switching](docs/cli.md#quota-and-automatic-switching) explains how to check limits and opt in to switching.
-- [Tokens and cost](docs/cli.md#tokens-and-cost) covers `halte usage`, which shows the tokens used today and their estimated API cost.
+- [Tokens and cost](docs/cli.md#tokens-and-cost) covers `halte usage`, which shows tokens and their estimated API cost by day, week or month.
 - [Storage and privacy](docs/storage.md) covers `~/.halte`, the `HALTE_HOME` override, shared files and profile removal.
 - [Development](docs/development.md) maps the Rust workspace and its tests.

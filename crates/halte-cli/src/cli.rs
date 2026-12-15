@@ -155,18 +155,16 @@ pub enum Command {
         #[arg(long)]
         record: bool,
     },
-    /// Show tokens used today and their estimated API cost
+    /// Show tokens and their estimated API cost by day, week or month
     #[command(
-        after_help = "Examples:\n  halte usage\n  halte usage claude --json\n  halte usage --all"
+        args_conflicts_with_subcommands = true,
+        after_help = "Examples:\n  halte usage\n  halte usage weekly\n  halte usage monthly claude\n  halte usage daily --month\n  halte usage --today --json"
     )]
     Usage {
-        provider: Option<Provider>,
-        /// Count every transcript still on this computer
-        #[arg(long)]
-        all: bool,
-        /// Print a JSON array with exact token counts
-        #[arg(long)]
-        json: bool,
+        #[command(subcommand)]
+        report: Option<UsageReport>,
+        #[command(flatten)]
+        options: UsageOptions,
     },
     /// Check quota before launching and select a verified alternative if exhausted
     #[command(after_help = "Examples:\n  halte auto\n  halte auto codex on")]
@@ -285,4 +283,31 @@ pub enum GroupAction {
         #[arg(long)]
         yes: bool,
     },
+}
+
+#[derive(Subcommand)]
+pub enum UsageReport {
+    /// Group usage by day (default)
+    Daily(UsageOptions),
+    /// Group usage by week, starting on Monday
+    Weekly(UsageOptions),
+    /// Group usage by month
+    Monthly(UsageOptions),
+}
+
+#[derive(Args)]
+pub struct UsageOptions {
+    pub provider: Option<Provider>,
+    /// Count only today
+    #[arg(long, group = "period")]
+    pub today: bool,
+    /// Count only from Monday
+    #[arg(long, group = "period")]
+    pub week: bool,
+    /// Count only from the first day of this month
+    #[arg(long, group = "period")]
+    pub month: bool,
+    /// Print a JSON array with exact token counts
+    #[arg(long)]
+    pub json: bool,
 }

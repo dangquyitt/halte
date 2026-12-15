@@ -38,13 +38,14 @@ fn usage_covers_native_profile_and_group_history_once() {
         let output = Command::new(env!("CARGO_BIN_EXE_halte"))
             .env_clear()
             .env("HOME", &home)
+            .env("TZ", "UTC")
             .args(args)
             .output()
             .unwrap();
         assert!(output.status.success(), "{:?}", output.stderr);
         String::from_utf8(output.stdout).unwrap()
     };
-    assert_eq!(run(&["usage"]), "codex\t0\t0.00\nclaude\t0\t0.00\n");
+    assert_eq!(run(&["usage"]), "");
 
     let accounts = home.join(".halte/accounts/claude");
     for (dir, id, day) in [
@@ -73,16 +74,44 @@ fn usage_covers_native_profile_and_group_history_once() {
     fs::create_dir_all(&sessions).unwrap();
     fs::write(sessions.join("rollout-a.jsonl"), CODEX).unwrap();
 
-    assert_eq!(run(&["usage"]), "codex\t0\t0.00\nclaude\t1100000\t6.00\n");
-    assert_eq!(
-        run(&["usage", "--all"]),
-        "codex\t210000\t0.31\nclaude\t3300000\t18.00\n"
-    );
+    let codex = "codex\t2020-01-01\tgpt-6.2-sol\t100000\t10000\t0\t100000\t210000\t0.31\n";
+    let old = "\tclaude-opus-5-5\t2000000\t200000\t0\t0\t2200000\t12.00\n";
+    let recent = "\tclaude-opus-5-5\t1000000\t100000\t0\t0\t1100000\t6.00\n";
+    let cases: [(&[&str], String); 4] = [
+        (
+            &["usage"],
+            format!("{codex}claude\t2020-01-01{old}claude\t9999-01-01{recent}"),
+        ),
+        (
+            &["usage", "weekly", "claude"],
+            format!("claude\t2019-12-30{old}claude\t9998-12-28{recent}"),
+        ),
+        (
+            &["usage", "monthly", "claude"],
+            format!("claude\t2020-01{old}claude\t9999-01{recent}"),
+        ),
+        (
+            &["usage", "daily", "--today"],
+            format!("claude\t9999-01-01{recent}"),
+        ),
+    ];
+    for (args, expected) in cases {
+        assert_eq!(run(args), expected, "{args:?}");
+    }
+    for period in ["--today", "--week", "--month"] {
+        assert_eq!(
+            run(&["usage", period]),
+            format!("claude\t9999-01-01{recent}"),
+            "{period}"
+        );
+    }
     let json: serde_json::Value =
-        serde_json::from_str(&run(&["usage", "claude", "--all", "--json"])).unwrap();
+        serde_json::from_str(&run(&["usage", "monthly", "claude", "--json"])).unwrap();
     assert_eq!(json[0]["provider"], "claude");
     assert_eq!(json[0]["tokens"], 3_300_000);
     assert_eq!(json[0]["unpriced_tokens"], 0);
+    assert_eq!(json[0]["details"][0]["date"], "2020-01");
+    assert_eq!(json[0]["details"][0]["input_tokens"], 2_000_000);
     assert_eq!(json.as_array().unwrap().len(), 1);
     fs::remove_dir_all(home).unwrap();
 }
