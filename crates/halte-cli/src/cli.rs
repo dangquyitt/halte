@@ -85,7 +85,7 @@ pub enum Command {
         )
     )]
     Auth(Auth),
-    /// Configure shell integration and detect existing accounts
+    /// Configure shell integration and sign in to managed accounts
     Setup,
     /// Remove Halte, its shell integration and all local Halte profiles and settings
     Uninstall {
@@ -93,35 +93,52 @@ pub enum Command {
         #[arg(short, long)]
         yes: bool,
     },
+    /// List, join, leave, rename or delete history groups
+    #[command(
+        after_help = "Examples:\n  halte group\n  halte group codex\n  halte group codex me@example.com work\n  halte group codex me@example.com --leave\n  halte group rename codex work team\n  halte group delete codex team"
+    )]
+    #[command(args_conflicts_with_subcommands = true)]
+    Group {
+        #[command(subcommand)]
+        action: Option<GroupAction>,
+        provider: Option<Provider>,
+        #[arg(value_name = "EMAIL_OR_ID")]
+        selector: Option<String>,
+        /// Join this group, creating it if needed
+        #[arg(value_name = "NAME", conflicts_with = "leave")]
+        name: Option<String>,
+        /// Return to isolated history
+        #[arg(long, requires = "selector")]
+        leave: bool,
+    },
     /// Set the default for Halte and its shims
     #[command(
-        after_help = "Examples:\n  halte use codex work@example.com\n  halte use claude --native"
+        after_help = "Examples:\n  halte use codex work@example.com\n  halte use claude me@example.com"
     )]
     Use {
         provider: Option<Provider>,
         #[arg(value_name = "EMAIL_OR_ID")]
         selector: Option<String>,
-        /// Use the original CLI environment
-        #[arg(long, requires = "provider", conflicts_with = "selector")]
-        native: bool,
     },
-    /// List accounts by provider and mark the selected account
-    #[command(after_help = "Examples:\n  halte current\n  halte current codex")]
+    /// Show the saved default without contacting the provider
+    #[command(after_help = "Examples:\n  halte current\n  halte current codex --json")]
     Current {
-        /// Print only this provider's selection
         provider: Option<Provider>,
-    },
-    /// Print storage directories without creating them
-    #[command(after_help = "Examples:\n  halte config\n  halte config --json")]
-    Config {
-        /// Print a JSON object keyed by directory type
+        /// Include profile IDs in a JSON array
         #[arg(long)]
         json: bool,
     },
-    /// Check PATH and storage
+    /// Check PATH and storage or show resolved directories
+    #[command(
+        after_help = "Examples:\n  halte doctor codex\n  halte doctor --json\n  halte doctor --paths"
+    )]
     Doctor {
-        /// Check only one provider
         provider: Option<Provider>,
+        /// Print only storage paths and skip health checks
+        #[arg(long, conflicts_with = "provider")]
+        paths: bool,
+        #[arg(long)]
+        json: bool,
     },
     /// Write a completion script to stdout
     Completion {
@@ -158,7 +175,7 @@ pub enum Auth {
     /// Sign in through the official CLI. Only one active profile per provider and email.
     #[command(
         after_help = concat!(
-            "The first login selects the profile unless native mode is explicit.\n",
+            "A successful login selects the new profile as default.\n",
             "Over SSH Halte prints a sign-in link instead of opening a browser.\n\n",
             "Examples:\n",
             "  halte auth login                # choose a provider\n",
@@ -202,7 +219,7 @@ pub enum Auth {
         #[arg(short, long)]
         yes: bool,
     },
-    /// List profiles as tab-separated provider, email and default status
+    /// List accounts, default selection and history group
     #[command(
         after_help = concat!(
             "Examples:\n",
@@ -216,7 +233,7 @@ pub enum Auth {
         /// List only profiles retained after logout
         #[arg(long)]
         signed_out: bool,
-        /// Append the profile ID to each TSV row
+        /// Include profile IDs before the group column
         #[arg(long)]
         ids: bool,
         /// Print a JSON array including profile IDs
@@ -226,7 +243,7 @@ pub enum Auth {
     /// Check the selected managed identity through each provider CLI
     #[command(
         after_help = concat!(
-            "Native mode is skipped. Use --local for the original selection-only format.\n\n",
+            "Use halte current for the saved selection without a live check.\n\n",
             "Examples:\n",
             "  halte auth status\n",
             "  halte auth status claude --json",
@@ -234,11 +251,25 @@ pub enum Auth {
     )]
     Status {
         provider: Option<Provider>,
-        /// Show selections only, without starting provider processes
-        #[arg(long)]
-        local: bool,
-        /// Print a JSON array with null email and ID in native mode
+        /// Print a JSON array with null email and ID when unselected
         #[arg(long)]
         json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum GroupAction {
+    /// Rename a group and preserve its members and history
+    Rename {
+        provider: Provider,
+        name: String,
+        new_name: String,
+    },
+    /// Permanently delete an empty group and its history
+    Delete {
+        provider: Provider,
+        name: String,
+        #[arg(long)]
+        yes: bool,
     },
 }

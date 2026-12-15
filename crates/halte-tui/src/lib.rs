@@ -2,9 +2,9 @@
 mod app;
 mod view;
 
-pub use app::{Account, Outcome, Screen, Target};
+pub use app::{Account, Outcome, Screen};
 
-use app::{App, Effect, Level, Native, Quota, Section, Usage};
+use app::{App, Effect, Level, Quota, Section, Usage};
 use halte_core::accounts::{Accounts, ProfileState};
 use halte_core::overview::{Overview, overview};
 use halte_core::paths::AppPaths;
@@ -21,10 +21,7 @@ use std::io;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-enum Report {
-    Quota(Provider, Account, Quota),
-    Native(Provider, Native),
-}
+struct Report(Provider, Account, Quota);
 
 pub struct Resume {
     pub provider: Provider,
@@ -36,7 +33,7 @@ pub fn run(screen: Screen, resume: Option<Resume>) -> io::Result<Option<Outcome>
     let paths = AppPaths::discover()?;
     paths.ensure_directories()?;
     let snapshots = overview(&paths)?;
-    let mut app = App::new(screen, sections(&paths, &snapshots, &[]));
+    let mut app = App::new(screen, sections(&paths, &snapshots)?);
     if let Some(resume) = resume {
         app.focus_account(resume.provider, &resume.id);
         app.message = Some((Level::Good, resume.message));
@@ -89,12 +86,12 @@ fn usage(windows: Vec<halte_core::quota::Window>) -> Vec<Usage> {
         .collect()
 }
 
-fn sections(paths: &AppPaths, snapshots: &[Overview], previous: &[Section]) -> Vec<Section> {
+fn sections(paths: &AppPaths, snapshots: &[Overview]) -> io::Result<Vec<Section>> {
     snapshots
         .iter()
         .map(|snapshot| {
-            let old = previous.iter().find(|s| s.provider == snapshot.provider);
-            Section {
+            Ok(Section {
+                groups: Accounts::new(paths, snapshot.provider).history_groups()?,
                 provider: snapshot.provider,
                 active: snapshot.active.iter().map(account).collect(),
                 retained: snapshot.retained.iter().map(account).collect(),
@@ -103,12 +100,7 @@ fn sections(paths: &AppPaths, snapshots: &[Overview], previous: &[Section]) -> V
                 quota: Quota::Loading,
                 cached: None,
                 preview: None,
-                native: old.map(|s| s.native.clone()).unwrap_or_else(|| {
-                    Accounts::new(paths, snapshot.provider)
-                        .cached_system_login()
-                        .map_or(Native::Loading, Native::Cached)
-                }),
-            }
+            })
         })
         .collect()
 }
@@ -147,7 +139,12 @@ impl Previews {
         }
     }
 
-    fn update(&mut self, app: &mut App, paths: &AppPaths, sender: &Sender<Report>) {
+    fn update(
+        &mut self,
+        app: &mut App,
+        paths: &AppPaths,
+        mut start: impl FnMut(Provider, Account),
+    ) {
         let now = Instant::now();
         self.requests
             .retain(|r| r.result.is_none() || now.duration_since(r.started) < COOLDOWN);
@@ -163,6 +160,11 @@ impl Previews {
             let provider = section.provider;
             if section.preview != preview {
                 self.pending.retain(|(p, _)| *p != provider);
+                let delay = if section.preview.is_some() {
+                    DEBOUNCE
+                } else {
+                    Duration::ZERO
+                };
                 section.preview = preview;
                 section.quota = Quota::Loading;
                 section.cached = None;
@@ -170,7 +172,7 @@ impl Previews {
                     continue;
                 };
                 section.cached = Accounts::new(paths, provider)
-                    .cached_quota_for(account.profile_id())
+                    .cached_quota_for(&account.id)
                     .ok()
                     .flatten()
                     .map(|c| (usage(c.windows), c.observed));
@@ -181,13 +183,13 @@ impl Previews {
                 {
                     section.quota = request.result.clone().unwrap_or(Quota::Loading);
                 } else {
-                    self.pending.push((provider, now));
+                    self.pending.push((provider, now + delay));
                 }
             }
             let Some(index) = self
                 .pending
                 .iter()
-                .position(|(p, time)| *p == provider && now.duration_since(*time) >= DEBOUNCE)
+                .position(|(p, deadline)| *p == provider && now >= *deadline)
             else {
                 continue;
             };
@@ -201,44 +203,30 @@ impl Previews {
                 started: now,
                 result: None,
             });
-            let sender = sender.clone();
-            std::thread::spawn(move || {
-                let quota = match AppPaths::discover()
-                    .and_then(|p| Accounts::new(&p, provider).quota_for(account.profile_id()))
-                {
-                    Ok(windows) => Quota::Ready(usage(windows)),
-                    Err(error) => Quota::Failed(error.to_string()),
-                };
-                let _ = sender.send(Report::Quota(provider, account, quota));
-            });
+            start(provider, account);
         }
     }
 }
 
-fn fetch_native(app: &App, sender: &Sender<Report>, checking: &mut Vec<Provider>) {
-    for section in app.visible() {
-        if checking.contains(&section.provider) {
-            continue;
-        }
-        checking.push(section.provider);
-        let (provider, sender) = (section.provider, sender.clone());
-        std::thread::spawn(move || {
-            let lookup =
-                AppPaths::discover().and_then(|p| Accounts::new(&p, provider).system_login());
-            let native = match lookup {
-                Ok(Some(email)) => Native::Email(email),
-                Ok(None) => Native::SignedOut,
-                Err(_) => Native::Unknown,
-            };
-            let _ = sender.send(Report::Native(provider, native));
-        });
-    }
+fn fetch_quota(provider: Provider, account: Account, sender: &Sender<Report>) {
+    let sender = sender.clone();
+    std::thread::spawn(move || {
+        let quota = match AppPaths::discover()
+            .and_then(|p| Accounts::new(&p, provider).quota_for(&account.id))
+        {
+            Ok(windows) => Quota::Ready(usage(windows)),
+            Err(error) => Quota::Failed(error.to_string()),
+        };
+        let _ = sender.send(Report(provider, account, quota));
+    });
 }
 
-fn refresh(app: &mut App, paths: &AppPaths) -> io::Result<()> {
+fn refresh(app: &mut App, paths: &AppPaths, previews: &mut Previews) -> io::Result<()> {
     let snapshots = overview(paths)?;
-    let updated = sections(paths, &snapshots, &app.sections);
+    let updated = sections(paths, &snapshots)?;
     app.replace_sections(updated);
+    previews.pending.clear();
+    previews.requests.retain(|request| request.result.is_none());
     Ok(())
 }
 
@@ -249,30 +237,23 @@ fn event_loop(
     sender: &Sender<Report>,
     receiver: &Receiver<Report>,
 ) -> io::Result<Option<Outcome>> {
-    let mut checking = vec![];
-    fetch_native(app, sender, &mut checking);
     let mut previews = Previews::default();
     let mut last_refresh = None::<Instant>;
     loop {
-        let mut resumed = None;
-        for report in receiver.try_iter() {
-            match report {
-                Report::Quota(provider, id, quota) => previews.complete(app, provider, id, quota),
-                Report::Native(provider, native) => {
-                    checking.retain(|p| *p != provider);
-                    app.set_native(provider, native);
-                    if let Some(effect) = app.resume_verified(provider) {
-                        resumed = Some(effect);
-                    }
-                }
-            }
+        for Report(provider, account, quota) in receiver.try_iter() {
+            previews.complete(app, provider, account, quota);
         }
-        let effect = if let Some(effect) = resumed {
-            effect
-        } else {
-            previews.update(app, paths, sender);
+        let effect = {
+            previews.update(app, paths, |provider, account| {
+                fetch_quota(provider, account, sender)
+            });
             let area = terminal.draw(|frame| view::draw(frame, app))?.area;
-            let poll_ms = if checking.is_empty() { 200 } else { 32 };
+            let busy = !previews.pending.is_empty()
+                || previews
+                    .requests
+                    .iter()
+                    .any(|request| request.result.is_none());
+            let poll_ms = if busy { 32 } else { 200 };
             if !event::poll(Duration::from_millis(poll_ms))? {
                 continue;
             }
@@ -290,6 +271,64 @@ fn event_loop(
         };
         let (result, exit) = match effect {
             Effect::Stay => continue,
+            Effect::RenameGroup(provider, _, _) | Effect::DeleteGroup(provider, _) => {
+                let accounts = Accounts::new(paths, provider);
+                let result = match effect {
+                    Effect::RenameGroup(_, old, new) => accounts
+                        .rename_group(&old, &new)
+                        .map(|()| format!("Renamed {old} to {new}")),
+                    Effect::DeleteGroup(_, name) => accounts
+                        .delete_group(&name, || Ok(()))
+                        .map(|()| format!("Deleted group {name}")),
+                    _ => unreachable!(),
+                };
+                app.message = Some(match result {
+                    Ok(message) => (Level::Good, message),
+                    Err(error) => (Level::Warn, error.to_string()),
+                });
+                if let Some(section) = app.sections.iter_mut().find(|s| s.provider == provider) {
+                    section.groups = accounts.history_groups()?;
+                }
+                continue;
+            }
+            Effect::SaveHistory(provider, account, name) => {
+                let group = (!name.is_empty()).then_some(name.as_str());
+                app.message = Some(
+                    match Accounts::new(paths, provider).set_history_group(&account.id, group) {
+                        Ok(()) => {
+                            if let Some(section) =
+                                app.sections.iter_mut().find(|s| s.provider == provider)
+                            {
+                                section.groups = Accounts::new(paths, provider).history_groups()?;
+                            }
+                            (
+                                Level::Good,
+                                match group {
+                                    Some(name) => format!("{} · group {name}", account.email),
+                                    None => format!("{} · isolated", account.email),
+                                },
+                            )
+                        }
+                        Err(error) => (Level::Warn, error.to_string()),
+                    },
+                );
+                continue;
+            }
+            Effect::ToggleAuto(provider) => {
+                let accounts = Accounts::new(paths, provider);
+                if let Some(section) = app.sections.iter_mut().find(|s| s.provider == provider) {
+                    let enabled = !section.auto;
+                    app.message = Some(match accounts.auto(enabled) {
+                        Ok(()) => {
+                            section.auto = enabled;
+                            let state = if enabled { "on · groups only" } else { "off" };
+                            (Level::Good, format!("{provider} auto-switch {state}"))
+                        }
+                        Err(e) => (Level::Warn, e.to_string()),
+                    });
+                }
+                continue;
+            }
             Effect::Refresh => {
                 if last_refresh.is_some_and(|t| t.elapsed() < COOLDOWN) {
                     app.message = Some((
@@ -298,8 +337,8 @@ fn event_loop(
                     ));
                 } else {
                     last_refresh = Some(Instant::now());
-                    refresh(app, paths)?;
-                    fetch_native(app, sender, &mut checking);
+                    refresh(app, paths, &mut previews)?;
+
                     app.message = Some((Level::Info, "accounts refreshed".into()));
                 }
                 continue;
@@ -312,18 +351,9 @@ fn event_loop(
                 exit,
             } => {
                 let accounts = Accounts::new(paths, provider);
-                let result = match &target {
-                    Target::Profile(account) => accounts.select(&account.id),
-                    Target::Native => accounts.select_native(),
-                }
-                .map(|()| Outcome::Done {
-                    summary: format!("{provider} default is now {}", target.label()),
-                    command: match &target {
-                        Target::Profile(account) => {
-                            format!("halte use {provider} {}", account.email)
-                        }
-                        Target::Native => format!("halte use {provider} --native"),
-                    },
+                let result = accounts.select(&target.id).map(|()| Outcome::Done {
+                    summary: format!("{provider} default is now {}", target.email),
+                    command: format!("halte use {provider} {}", target.email),
                 });
                 (result, exit)
             }
@@ -354,7 +384,7 @@ fn event_loop(
         match result {
             Ok(done) if exit => return Ok(Some(done)),
             Ok(Outcome::Done { summary, .. }) => {
-                refresh(app, paths)?;
+                refresh(app, paths, &mut previews)?;
                 app.message = Some((Level::Good, summary));
             }
             Ok(_) => {}
@@ -368,30 +398,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cached_login_is_selectable_before_provider_responds() -> io::Result<()> {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target")
-            .join(format!("picker-cache-{}", std::process::id()));
+    fn quota_waits_only_when_changing_accounts() {
+        let root = std::env::temp_dir().join(format!("halte-preview-{}", std::process::id()));
         let paths = AppPaths {
             config: root.join("config"),
             data: root.join("data"),
             state: root.join("state"),
             cache: root.join("cache"),
         };
-        paths.ensure_directories()?;
-        std::fs::write(paths.active().join("codex.system"), "test@example.com")?;
-        let mut app = App::new(Screen::Home, sections(&paths, &overview(&paths)?, &[]));
-        std::fs::remove_dir_all(root)?;
-        assert_eq!(app.selected().unwrap().item, app::Item::Native);
-        assert_eq!(
-            app.sections[0].native_account().unwrap().email,
-            "test@example.com"
+        paths.ensure_directories().unwrap();
+        for id in ["a", "b"] {
+            let profile = paths.accounts().join("codex").join(id.repeat(32));
+            std::fs::create_dir_all(profile.join("data")).unwrap();
+            std::fs::write(
+                profile.join("account.json"),
+                format!(r#"{{"email":"{id}@example.com"}}"#),
+            )
+            .unwrap();
+        }
+        let mut app = App::new(
+            Screen::Home,
+            sections(&paths, &overview(&paths).unwrap()).unwrap(),
         );
-        let enter = event::KeyEvent::from(KeyCode::Enter);
-        assert_eq!(app.handle_key(enter)?, Effect::Stay);
-        app.set_native(Provider::Codex, Native::Email("changed@example.com".into()));
-        assert_eq!(app.resume_verified(Provider::Codex), None);
-        assert!(matches!(app.message, Some((Level::Warn, _))));
-        Ok(())
+        let mut previews = Previews::default();
+        let mut started = vec![];
+        previews.update(&mut app, &paths, |_, account| started.push(account));
+        assert!(app.sections[0].preview.is_some());
+        assert_eq!(started.len(), 1);
+        refresh(&mut app, &paths, &mut previews).unwrap();
+        previews.update(&mut app, &paths, |_, _| panic!("duplicate request"));
+        previews.complete(
+            &mut app,
+            Provider::Codex,
+            started[0].clone(),
+            Quota::Failed("offline".into()),
+        );
+        refresh(&mut app, &paths, &mut previews).unwrap();
+        previews.update(&mut app, &paths, |_, account| started.push(account));
+        assert_eq!(started.len(), 2, "manual refresh should retry immediately");
+        app.cursor = 1;
+        previews.update(&mut app, &paths, |_, _| {
+            panic!("account change should wait")
+        });
+        assert_eq!(previews.pending.len(), 1);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -23,9 +23,6 @@ fn suggestion(error: &io::Error) -> Option<&'static str> {
     let cause = error.get_ref()?.downcast_ref::<AccountError>()?;
     Some(match cause {
         AccountError::Duplicate => "select the existing profile with 'halte use <provider>'",
-        AccountError::SystemLogin => {
-            "use it without a profile through 'halte use <provider> --native'"
-        }
         AccountError::Unknown => "run 'halte auth list' or 'halte auth list --signed-out'",
         AccountError::Ambiguous => "use the profile ID from 'halte auth list --ids'",
         AccountError::NoSelection => {

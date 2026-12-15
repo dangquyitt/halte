@@ -23,6 +23,16 @@ fn direct_launch_preserves_the_unix_process_and_arguments() -> std::io::Result<(
     };
     for name in ["codex", "claude"] {
         let executable = home.join(name);
+        let id = "a".repeat(32);
+        let profile = home.join(".halte/accounts").join(name).join(&id);
+        fs::create_dir_all(profile.join("data"))?;
+        fs::create_dir_all(home.join(".halte/state"))?;
+        fs::write(home.join(".halte/state/.halte-home"), "")?;
+        fs::write(home.join(".halte/state").join(name), &id)?;
+        fs::write(
+            profile.join("account.json"),
+            r#"{"email":"test@example.com"}"#,
+        )?;
         let missing = cli().arg(name).output()?;
         assert_eq!(missing.status.code(), Some(127));
         assert!(missing.stdout.is_empty());

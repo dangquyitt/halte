@@ -13,8 +13,12 @@ if halte doctor codex; then exit 1; fi
 halte setup
 for p in codex claude; do
     test "$(command -v "$p")" = "$HOME/.halte/shims/$p"
+    mkdir -p "$HOME/.$p"
+    echo a@example.com > "$HOME/.$p/auth.json"
+    if "$p"; then exit 8; fi
+    test "$(halte current "$p")" = unselected
     EMAIL=a@example.com halte auth login "$p"
-    test ! -f "$HOME/.$p/auth.json"
+    test "$(cat "$HOME/.$p/auth.json")" = a@example.com
     test "$("$p")" = a@example.com
     mkdir -p "$HOME/.$p"
     echo original@example.com > "$HOME/.$p/auth.json"
@@ -31,15 +35,21 @@ for p in codex claude; do
         test "$(halte codex fork)" = b@example.com
     fi
     test "$(cat "$HOME/.$p/auth.json")" = original@example.com
-    halte use "$p" --native
-    test "$("$p")" = original@example.com
+    if halte use "$p" --native; then exit 9; fi
+    test "$("$p")" = b@example.com
     halte use "$p" a@example.com
     test "$("$p")" = a@example.com
+    if PATH="$HOME/.halte/shims" "$p"; then exit 1; else test "$?" = 127; fi
+    if [ "$p" = codex ]; then codex logout; else claude auth logout; fi
+    test "$(halte current "$p")" = b@example.com
+    halte auth list "$p" --signed-out | grep -q a@example.com
+    if [ "$p" = codex ]; then halte codex logout; else halte claude auth logout; fi
+    test "$(halte current "$p")" = unselected
+    test "$(cat "$HOME/.$p/auth.json")" = original@example.com
 done
-if PATH="$HOME/.halte/shims" codex; then exit 1; else test "$?" = 127; fi
 halte doctor
 test "$(grep -c '^# >>> halte >>>' "$HOME/.zshrc")" = 1
-data=$(halte config | awk -F '\t' '$1=="data" {print $2}')
+data=$(halte doctor --paths | awk -F '\t' '$1=="data" {print $2}')
 test -d "$data/accounts"
 ln -s "$HOME/.codex" "$data/accounts/linked-home"
 mkdir -p "$HOME/.codex/sessions"
@@ -76,7 +86,7 @@ test "$(cat "$HOME/.halte/shims/claude")" = keep
 }
 
 #[test]
-fn discover_existing_accounts_and_sync_provider_logins() {
+fn setup_keeps_existing_logins_separate_from_managed_profiles() {
     run_shims(
         "sync",
         r#"
@@ -87,7 +97,11 @@ done
 halte setup
 export PATH="$HOME/.halte/shims:$PATH"
 for p in codex claude; do
-    halte auth list "$p" | grep -q 'original@example.com.*true'
+    test -z "$(halte auth list "$p")"
+    if halte use "$p" original@example.com; then exit 1; fi
+    if halte quota "$p"; then exit 1; fi
+    test "$(halte current "$p")" = unselected
+    EMAIL=original@example.com "$p" login
     test "$("$p")" = original@example.com
     EMAIL=second@example.com "$p" login
     test "$(halte current "$p")" = second@example.com

@@ -66,7 +66,7 @@ pub enum Health {
     SignedIn,
     SignedOut,
     Mismatch,
-    Native,
+    Unselected,
     Unavailable,
 }
 
@@ -85,7 +85,7 @@ pub fn status(
             Health::SignedIn => ("✓", "signed in", Tone::Good),
             Health::SignedOut => ("✗", "signed out", Tone::Bad),
             Health::Mismatch => ("!", "different account", Tone::Warn),
-            Health::Native => ("·", "native", Tone::Dim),
+            Health::Unselected => ("·", "unselected", Tone::Dim),
             Health::Unavailable => ("✗", "unavailable", Tone::Bad),
         };
         writeln!(

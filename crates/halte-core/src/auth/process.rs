@@ -6,6 +6,21 @@ use std::io::{self, IsTerminal};
 use std::path::Path;
 use std::process::Command;
 
+pub(crate) const PROFILE_ENV: &[&str] = &[
+    "OPENAI_API_KEY",
+    "OPENAI_BASE_URL",
+    "CODEX_API_KEY",
+    "CODEX_ACCESS_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+];
+
 impl Provider {
     /// Find the provider on PATH, skipping links back to this executable.
     pub fn executable(self) -> io::Result<std::path::PathBuf> {
@@ -60,25 +75,12 @@ impl Provider {
         let mut command = Command::new(self.executable()?);
         let Some(data) = data else { return Ok(command) };
         // Do not let credentials or routing options from the parent override this profile.
-        for key in [
-            "OPENAI_API_KEY",
-            "OPENAI_BASE_URL",
-            "CODEX_API_KEY",
-            "CODEX_ACCESS_TOKEN",
-            "ANTHROPIC_API_KEY",
-            "ANTHROPIC_AUTH_TOKEN",
-            "ANTHROPIC_BASE_URL",
-            "CLAUDE_CODE_OAUTH_TOKEN",
-            "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
-            "CLAUDE_CODE_USE_BEDROCK",
-            "CLAUDE_CODE_USE_VERTEX",
-            "CLAUDE_CODE_USE_FOUNDRY",
-        ] {
+        for key in PROFILE_ENV {
             command.env_remove(key);
         }
         command.env(self.home_key(), data);
         // Keep authentication in the managed home even if the shared config selects a keyring.
-        if self == Provider::Codex && data.join("config.toml").is_symlink() {
+        if self == Provider::Codex && data.join("config.toml").is_file() {
             command.args(["-c", r#"cli_auth_credentials_store="file""#]);
         }
         Ok(command)
@@ -172,20 +174,12 @@ impl Provider {
         Ok(Some(email.to_owned()))
     }
 
-    pub(crate) fn logout(self, data: Option<&Path>) -> io::Result<()> {
+    pub(crate) fn logout(self, data: &Path) -> io::Result<()> {
         let args: &[&str] = match self {
             Self::Codex => &["logout"],
             Self::Claude => &["auth", "logout"],
         };
-        if let Some(data) = data {
-            return self.authenticate(data, "logout", args, &[]);
-        }
-        // Match native_email's home even when Halte runs inside another profile.
-        let status = self.query_command(None)?.args(args).status()?;
-        if !status.success() {
-            return Err(io::Error::other(format!("{self} logout failed ({status})")));
-        }
-        Ok(())
+        self.authenticate(data, "logout", args, &[])
     }
 
     pub(crate) fn launch(self, data: Option<&Path>, args: &[OsString]) -> io::Result<()> {

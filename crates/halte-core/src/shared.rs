@@ -16,92 +16,109 @@ impl Accounts {
     }
 
     #[cfg(unix)]
-    fn link_native(&self, data: &Path, root: &Path, changes: &mut Vec<Link>) -> io::Result<()> {
-        use crate::storage;
-        let (dirs, files): (&[&str], &[&str]) = match self.provider {
+    fn link_paths(&self, data: &Path, history: &Path) -> io::Result<()> {
+        let native = self.shared_home()?;
+        if !native.try_exists()? {
+            crate::storage::private_dir(&native)?;
+        }
+        let (dirs, files, tools): (&[&str], &[&str], &[&str]) = match self.provider {
+            Provider::Codex => (
+                &["sessions", "archived_sessions"],
+                &["history.jsonl", "session_index.jsonl"],
+                &["skills", "plugins", "rules", "agents", "hooks", "prompts"],
+            ),
             Provider::Claude => (
+                &["projects", "file-history", "plans"],
+                &["history.jsonl"],
                 &[
-                    "projects",
                     "skills",
                     "plugins",
                     "commands",
                     "agents",
-                    "file-history",
-                    "plans",
                     "output-styles",
-                ],
-                &["settings.json", "history.jsonl", "CLAUDE.md"],
-            ),
-            Provider::Codex => (
-                &[
-                    "sessions",
-                    "archived_sessions",
-                    "skills",
-                    "plugins",
                     "rules",
-                ],
-                &[
-                    "config.toml",
-                    "history.jsonl",
-                    "session_index.jsonl",
-                    "AGENTS.md",
+                    "hooks",
                 ],
             ),
         };
-        if !root.try_exists()? {
-            storage::private_dir(root)?;
-        }
-        if !root.is_dir() {
-            return Err(io::Error::other("invalid provider home"));
-        }
         for &name in dirs.iter().chain(files) {
-            let target = root.join(name);
-            let local = data.join(name);
-            if local.read_link().is_ok_and(|p| p == target) {
-                continue;
-            }
-            if dirs.contains(&name) && !target.try_exists()? {
-                storage::private_dir(&target)?;
-            }
-            if files.contains(&name) && !target.try_exists()? {
-                if matches!(
-                    name,
-                    "config.toml" | "settings.json" | "CLAUDE.md" | "AGENTS.md"
-                ) {
-                    continue;
-                }
-                use std::os::unix::fs::OpenOptionsExt;
-                fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .mode(0o600)
-                    .open(&target)?;
-            }
-            if (dirs.contains(&name) && !target.is_dir())
-                || (files.contains(&name) && !target.is_file())
-            {
+            let target = history.join(name);
+            if target.is_symlink() {
                 return Err(io::Error::other(format!(
-                    "unexpected type for {}",
+                    "unexpected history link {}",
                     target.display()
                 )));
             }
-            let link = Link {
-                backup: data.with_file_name(format!("isolated-{name}")),
-                local,
-                target,
-            };
-            link.create()?;
-            changes.push(link);
+            if dirs.contains(&name) {
+                crate::paths::private_tree(&target)?;
+            } else {
+                use std::os::unix::fs::OpenOptionsExt;
+                if !target.try_exists()? {
+                    fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .mode(0o600)
+                        .open(&target)?;
+                }
+                if !target.is_file() {
+                    return Err(io::Error::other(format!(
+                        "expected file {}",
+                        target.display()
+                    )));
+                }
+            }
+            let local = data.join(name);
+            if local.is_symlink() {
+                if local.read_link()? == target {
+                    continue;
+                }
+                fs::remove_file(&local)?;
+            } else if local.try_exists()? {
+                return Err(io::Error::other(format!(
+                    "refusing to replace {}",
+                    local.display()
+                )));
+            }
+            std::os::unix::fs::symlink(target, local)?;
         }
-        Ok(())
+        for &name in tools {
+            let local = data.join(name);
+            let target = native.join(name);
+            if local.is_symlink() {
+                continue;
+            }
+            if !target.try_exists()? {
+                // Optional resources need not exist in the native home.
+                if matches!(name, "agents" | "hooks" | "rules" | "prompts") {
+                    continue;
+                }
+                crate::storage::private_dir(&target)?;
+            }
+            if !target.is_dir() {
+                continue;
+            }
+            if !local.try_exists()? {
+                std::os::unix::fs::symlink(target, local)?;
+            } else if local.is_dir() {
+                for child in fs::read_dir(target)? {
+                    let child = child?;
+                    let dest = local.join(child.file_name());
+                    if !dest.is_symlink() && !dest.try_exists()? {
+                        std::os::unix::fs::symlink(child.path(), dest)?;
+                    }
+                }
+            }
+        }
+        crate::inherit::settings(self.provider, data, &native)
     }
 
     #[cfg(unix)]
-    fn share_native(
+    fn prepare_links(
         &self,
         profile: &crate::Profile,
         data: &Path,
         follow_default: bool,
+        scan: bool,
     ) -> io::Result<()> {
         // Concurrent terminals may both need to initialize shared links.
         // Bound the wait because login also holds this lock during browser auth.
@@ -126,23 +143,30 @@ impl Accounts {
         if !valid {
             return Err(io::Error::other("selection changed; retry the launch"));
         }
-        let mut links = Vec::new();
-        let linked = self
-            .shared_home()
-            .and_then(|root| self.link_native(data, &root, &mut links));
-        if let Err(error) = linked {
-            for link in links.into_iter().rev() {
-                link.remove()?;
-            }
-            return Err(error);
+        let group = self.group_for(profile)?;
+        let history = if let Some(name) = &group {
+            let groups = self.store.groups();
+            crate::paths::private_tree(&groups)?;
+            groups.join(name)
+        } else {
+            data.with_file_name("history")
+        };
+        crate::paths::private_tree(&history)?;
+        self.link_paths(data, &history)?;
+        if scan && group.is_some() && self.provider == Provider::Codex {
+            self.share_codex_sessions(&history);
         }
         Ok(())
     }
 
-    pub(crate) fn launch_data(&self, args: &[std::ffi::OsString]) -> io::Result<Option<PathBuf>> {
-        let Some(mut profile) = self.current()? else {
-            return Ok(None);
-        };
+    pub(crate) fn launch_data(
+        &self,
+        args: &[std::ffi::OsString],
+        scan: bool,
+    ) -> io::Result<PathBuf> {
+        let mut profile = self
+            .current()?
+            .ok_or(crate::error::AccountError::NoSelection)?;
         // Never change identity underneath a management command (especially logout).
         let conversation = match args.first().and_then(|s| s.to_str()) {
             None => args.is_empty(),
@@ -157,61 +181,18 @@ impl Accounts {
         if conversation && self.auto_enabled()? {
             profile = self.choose_available(profile)?;
         }
-        self.prepare_profile(&profile, true).map(Some)
+        self.prepare_profile(&profile, true, scan)
     }
 
     pub(crate) fn prepare_profile(
         &self,
         profile: &crate::Profile,
         follow_default: bool,
+        scan: bool,
     ) -> io::Result<PathBuf> {
         let data = self.store.data_dir(profile)?;
         #[cfg(unix)]
-        self.share_native(profile, &data, follow_default)?;
+        self.prepare_links(profile, &data, follow_default, scan)?;
         Ok(data)
-    }
-}
-
-#[cfg(unix)]
-struct Link {
-    local: PathBuf,
-    backup: PathBuf,
-    target: PathBuf,
-}
-
-#[cfg(unix)]
-impl Link {
-    fn create(&self) -> io::Result<()> {
-        use std::os::unix::fs::symlink;
-        let Self {
-            local,
-            backup,
-            target,
-        } = self;
-        if local.is_symlink() || backup.symlink_metadata().is_ok() {
-            return Err(io::Error::other(format!(
-                "refusing to replace {}",
-                local.display()
-            )));
-        }
-        let exists = local.try_exists()?;
-        if exists {
-            fs::rename(local, backup)?;
-        }
-        if let Err(e) = symlink(target, local) {
-            if exists {
-                fs::rename(backup, local)?;
-            }
-            return Err(e);
-        }
-        Ok(())
-    }
-
-    fn remove(&self) -> io::Result<()> {
-        fs::remove_file(&self.local)?;
-        if self.backup.try_exists()? {
-            fs::rename(&self.backup, &self.local)?;
-        }
-        Ok(())
     }
 }

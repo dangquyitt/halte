@@ -53,6 +53,14 @@ case "$*" in
     case "$0:$*" in */codex:logout|*/claude:"auth logout") ;; *) exit 7;; esac
     printf '%s' "$dir" > "$HOME/logout-path"
     mv "$dir/email" "$dir/session" ;;
+  profile-root) printf %s "$dir";;
+  history-root)
+    if [ -n "${CODEX_HOME:-}" ]; then
+      test "$(readlink "$dir/sessions")" = "$CODEX_SQLITE_HOME/sessions"
+      printf %s "$CODEX_SQLITE_HOME"
+    else
+      dirname "$(readlink "$dir/projects")"
+    fi ;;
   config) cat "$dir/config.toml";;
   "resume --last") cat "$dir/sessions/chat" "$dir/email";;
   "--continue") cat "$dir/projects/chat" "$dir/email";;

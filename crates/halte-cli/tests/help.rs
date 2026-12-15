@@ -25,7 +25,7 @@ fn overview_and_command_help_are_consistent() {
     for provider in ["codex", "claude"] {
         assert!(help(&["help", provider]).contains("[ARGS]"));
     }
-    for group in ["auth", "config", "use", "current"] {
+    for group in ["auth", "group", "doctor", "use", "current"] {
         assert!(overview.contains(group));
         assert!(help(&[group, "--help"]).contains("Examples"));
     }
@@ -53,6 +53,7 @@ fn invalid_help_and_missing_arguments_use_stderr() {
         &["use"],
         &["use", "codex"],
         &["use", "--native"],
+        &["use", "codex", "--native"],
         &["quota", "--record"],
         &["quota", "codex", "--record"],
         &["--account"],
@@ -85,7 +86,11 @@ fn retired_commands_are_rejected() {
         &["switch", "--help"],
         &["auth", "switch", "--help"],
         &["auth", "current", "--help"],
-        &["config", "paths"],
+        &["config"],
+        &["history"],
+        &["auth", "status", "--local"],
+        &["group", "codex", "--leave"],
+        &["group", "codex", "a@example.com", "work", "--leave"],
         &["version"],
     ] {
         let output = cli(args);

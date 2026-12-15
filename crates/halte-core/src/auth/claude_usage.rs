@@ -7,7 +7,7 @@
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
@@ -27,22 +27,10 @@ fn now_millis() -> u128 {
         .as_millis()
 }
 
-pub(crate) fn keychain_service(config_dir: Option<&Path>) -> String {
-    let Some(dir) = config_dir else {
-        return KEYCHAIN_SERVICE.to_owned();
-    };
+fn keychain_service(dir: &Path) -> String {
     let digest = Sha256::digest(dir.as_os_str().as_encoded_bytes());
     let hex: String = digest.iter().take(4).map(|b| format!("{b:02x}")).collect();
     format!("{KEYCHAIN_SERVICE}-{hex}")
-}
-
-fn claude_home(config_dir: Option<&Path>) -> io::Result<PathBuf> {
-    match config_dir {
-        Some(dir) => Ok(dir.to_path_buf()),
-        None => std::env::var_os("HOME")
-            .map(|home| PathBuf::from(home).join(".claude"))
-            .ok_or_else(|| io::Error::other("HOME is not set")),
-    }
 }
 
 #[cfg(target_os = "macos")]
@@ -65,8 +53,8 @@ fn keychain(_: &str) -> io::Result<Vec<u8>> {
     Err(io::Error::other("no Claude credentials file"))
 }
 
-fn access_token(config_dir: Option<&Path>) -> io::Result<String> {
-    let file = claude_home(config_dir)?.join(".credentials.json");
+fn access_token(config_dir: &Path) -> io::Result<String> {
+    let file = config_dir.join(".credentials.json");
     let raw = match std::fs::read(&file) {
         Ok(raw) => raw,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -96,7 +84,7 @@ pub(crate) fn token_from(raw: &[u8], now: u128) -> io::Result<String> {
     Ok(token.to_owned())
 }
 
-pub(crate) fn fetch(config_dir: Option<&Path>) -> io::Result<Live> {
+pub(crate) fn fetch(config_dir: &Path) -> io::Result<Live> {
     let token = access_token(config_dir)?;
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
@@ -192,19 +180,9 @@ mod tests {
 
     #[test]
     fn keychain_service_follows_the_config_directory() {
-        let cases = [
-            ("default home", None, "Claude Code-credentials"),
-            (
-                "profile",
-                Some(Path::new("/tmp/profile/data")),
-                "Claude Code-credentials-",
-            ),
-        ];
-        for (name, dir, prefix) in cases {
-            let service = keychain_service(dir);
-            assert!(service.starts_with(prefix), "{name}: {service}");
-        }
-        let hashed = keychain_service(Some(Path::new("/tmp/profile/data")));
+        let hashed = keychain_service(Path::new("/tmp/profile/data"));
+        assert!(hashed.starts_with("Claude Code-credentials-"));
+        assert_ne!(hashed, keychain_service(Path::new("/tmp/other/data")));
         assert_eq!(hashed.len(), "Claude Code-credentials-".len() + 8);
     }
 

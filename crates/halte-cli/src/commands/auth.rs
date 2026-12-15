@@ -37,7 +37,11 @@ pub(super) fn execute(
             paths.ensure_directories()?;
             diagnostics::sign_in_link(provider, method);
             let profile = accounts(provider).login(method)?;
-            output::profiles(out, &[(provider, profile)], ListFormat::TsvWithIds)
+            writeln!(
+                out,
+                "{provider}\t{}\t{}\t{}",
+                profile.email, profile.is_default, profile.id
+            )
         }
         Auth::Remove {
             provider,
@@ -71,11 +75,7 @@ pub(super) fn execute(
                 provider,
                 "specify a provider, e.g. 'halte auth logout codex'",
             )?;
-            let replacement = accounts(provider).logout_with_replacement(selector.as_deref())?;
-            if replacement.is_some() {
-                diagnostics::default_changed(provider);
-            }
-            Ok(())
+            logout(&accounts(provider), provider, selector.as_deref())
         }
         Auth::List {
             provider,
@@ -85,30 +85,13 @@ pub(super) fn execute(
         } => {
             let mut rows = Vec::new();
             for provider in providers(provider) {
-                let accounts = accounts(provider);
-                let mut profiles = if signed_out {
-                    accounts.signed_out()?
+                let state = if signed_out {
+                    ProfileState::SignedOut
                 } else {
-                    accounts.list()?
+                    ProfileState::Active
                 };
-                if !signed_out && let Some(email) = accounts.cached_system_login() {
-                    let selected = accounts.current()?.is_none();
-                    if let Some(existing) = profiles
-                        .iter_mut()
-                        .find(|p| p.email.eq_ignore_ascii_case(&email))
-                    {
-                        existing.is_default |= selected;
-                    } else {
-                        profiles.push(halte_core::Profile {
-                            id: "--native".into(),
-                            email,
-                            is_default: selected,
-                        });
-                        profiles.sort_by(|a, b| a.email.cmp(&b.email));
-                    }
-                }
-                for profile in profiles {
-                    rows.push((provider, profile));
+                for (profile, group) in accounts(provider).profiles_with_groups(state)? {
+                    rows.push((provider, profile, group));
                 }
             }
             if look.pretty && !json {
@@ -121,40 +104,40 @@ pub(super) fn execute(
             };
             output::profiles(out, &rows, format)
         }
-        Auth::Status {
-            provider,
-            json,
-            local,
-        } => {
-            if !local {
-                let checks = providers(provider)
-                    .into_iter()
-                    .map(|provider| (provider, accounts(provider).status()))
-                    .collect::<Vec<_>>();
-                if look.pretty && !json {
-                    return status_table(out, look, checks);
-                }
-                return output::live_status(out, checks, json);
+        Auth::Status { provider, json } => {
+            let checks = providers(provider)
+                .into_iter()
+                .map(|provider| (provider, accounts(provider).status()))
+                .collect::<Vec<_>>();
+            if look.pretty && !json {
+                return status_table(out, look, checks);
             }
-            let mut rows = Vec::new();
-            for provider in providers(provider) {
-                rows.push((provider, accounts(provider).current()?));
-            }
-            output::status(out, &rows, json)
+            output::live_status(out, checks, json)
         }
     }
+}
+
+pub(super) fn logout(
+    accounts: &Accounts,
+    provider: Provider,
+    selector: Option<&str>,
+) -> io::Result<()> {
+    if accounts.logout_with_replacement(selector)?.is_some() {
+        diagnostics::default_changed(provider);
+    }
+    Ok(())
 }
 
 fn list_tree(
     out: &mut impl Write,
     look: Look,
     shown: Vec<Provider>,
-    rows: &[(Provider, halte_core::Profile)],
+    rows: &[(Provider, halte_core::Profile, Option<String>)],
     ids: bool,
     signed_out: bool,
 ) -> io::Result<()> {
     for provider in shown {
-        let profiles: Vec<_> = rows.iter().filter(|(p, _)| *p == provider).collect();
+        let profiles: Vec<_> = rows.iter().filter(|(p, _, _)| *p == provider).collect();
         let note = match (profiles.len(), signed_out) {
             (0, true) => "no signed-out profiles".to_owned(),
             (0, false) => format!("no accounts · run 'halte auth login {provider}'"),
@@ -164,7 +147,7 @@ fn list_tree(
         pretty::heading(out, look, provider, &note)?;
         let tree: Vec<TreeRow> = profiles
             .iter()
-            .map(|(_, p)| TreeRow {
+            .map(|(_, p, group)| TreeRow {
                 label: p.email.clone(),
                 selected: p.is_default && !signed_out,
                 tags: if p.is_default && !signed_out {
@@ -172,7 +155,15 @@ fn list_tree(
                 } else {
                     vec![]
                 },
-                detail: ids.then(|| p.id.clone()),
+                detail: Some(format!(
+                    "[{}]{}",
+                    group.as_deref().unwrap_or("Isolated"),
+                    if ids {
+                        format!("  {}", p.id)
+                    } else {
+                        String::new()
+                    }
+                )),
             })
             .collect();
         pretty::tree(out, look, &tree)?;
@@ -189,7 +180,7 @@ fn status_table(
     let rows: Vec<_> = checks
         .into_iter()
         .map(|(provider, result)| match result {
-            Ok(None) => (provider, "-".to_owned(), Health::Native),
+            Ok(None) => (provider, "-".to_owned(), Health::Unselected),
             Ok(Some((profile, status))) => {
                 let health = match status {
                     LoginStatus::SignedIn => Health::SignedIn,

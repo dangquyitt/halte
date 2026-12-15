@@ -5,7 +5,7 @@ Use Rust 1.89 or newer with the 2024 edition. From the workspace root, build and
 ```sh
 cargo build --locked
 ./target/debug/halte --help
-./target/debug/halte config
+./target/debug/halte doctor --paths
 ```
 
 The debug binary uses the same [storage directories](storage.md#halte-home) as an installed copy. Use the test fixtures for login, logout and removal scenarios.

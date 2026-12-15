@@ -1,8 +1,8 @@
-//! Let every account on this machine resume every local Codex session.
+//! Allow resume within a managed Codex history group.
 //!
 //! Codex writes `"account_scoped":true` into the metadata line of new sessions and
 //! then lists them in `/resume` only for the user who created them. Halte rewrites
-//! the flag to `false` so every account sees every session. The file is replaced
+//! the flag to `false` so group members see group sessions. The file is replaced
 //! through a temporary copy, so a Codex process that still has the session open
 //! keeps writing to the replaced file and those later entries are lost. Halte
 //! remembers when it last scanned and reads only sessions that changed since.
@@ -40,20 +40,21 @@ impl Accounts {
     /// Share the Codex sessions that changed since the last scan, then remember when
     /// this scan ran.
     #[cfg(unix)]
-    pub(crate) fn share_codex_sessions(&self) {
-        let Ok(home) = self.shared_home() else {
-            return;
-        };
-        let marker = self.options.with_extension("sessions");
-        let after = fs::read_to_string(&marker)
+    pub(crate) fn share_codex_sessions(&self, home: &Path) {
+        let marker = home.join(".halte-scan");
+        let after: u64 = fs::read_to_string(&marker)
             .ok()
             .and_then(|value| value.trim().parse().ok())
             .unwrap_or(0);
         let until = unix_seconds(SystemTime::now());
-        if until <= after {
-            return;
-        }
-        share_all(&home, Window { after, until });
+        // Files written just after the previous launch can have the same second.
+        share_all(
+            home,
+            Window {
+                after: after.saturating_sub(1),
+                until,
+            },
+        );
         let _ = crate::storage::save(&marker, &until.to_string());
     }
 }

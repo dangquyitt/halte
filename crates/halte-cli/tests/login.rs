@@ -52,8 +52,12 @@ fn isolated_subscription_logins() {
     run(&["auth", "login", "claude"], "a@example.com", true);
     assert_eq!(
         run(&["auth", "list"], "", true),
-        "codex\ta@example.com\ttrue\ncodex\tb@example.com\tfalse\nclaude\ta@example.com\ttrue\n"
+        "codex\ta@example.com\tfalse\tIsolated\ncodex\tb@example.com\ttrue\tIsolated\nclaude\ta@example.com\ttrue\tIsolated\n"
     );
+    let saved: serde_json::Value =
+        serde_json::from_str(&run(&["current", "codex", "--json"], "invalid", true)).unwrap();
+    assert_eq!(saved[0]["email"], "b@example.com");
+    assert!(saved[0]["id"].is_string());
     let _ = fs::remove_file(root.join("signin.log"));
     let sign_in = |args: &[&str], email: &str, ssh: bool| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_halte"));
@@ -106,18 +110,16 @@ fn isolated_subscription_logins() {
     }
     fs::write(root.join("native-email"), "System@example.com").unwrap();
     for provider in ["codex", "claude"] {
-        let rejected = Command::new(env!("CARGO_BIN_EXE_halte"))
-            .env_clear()
-            .env("HOME", &root)
-            .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
-            .env("EMAIL", "system@example.com")
-            .args(["auth", "login", provider])
-            .output()
-            .unwrap();
-        assert!(!rejected.status.success());
-        let stderr = String::from_utf8_lossy(&rejected.stderr);
-        assert!(stderr.contains("already the system login"), "{stderr}");
-        assert!(stderr.contains("--native"), "{stderr}");
+        run(&["auth", "login", provider], "system@example.com", true);
+        run(
+            &["auth", "remove", provider, "system@example.com", "--yes"],
+            "",
+            true,
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("native-email")).unwrap(),
+            "System@example.com"
+        );
     }
     fs::remove_file(root.join("native-email")).unwrap();
     assert_eq!(run(&["auth", "list"], "", true).lines().count(), 3);
@@ -132,8 +134,8 @@ fn isolated_subscription_logins() {
     assert_eq!(status[0]["status"], "signed_in");
     assert_eq!(status[1]["status"], "signed_in");
     assert_eq!(
-        run(&["auth", "status", "claude", "--local"], "invalid", true),
-        "claude\ta@example.com\n"
+        run(&["current", "claude"], "invalid", true),
+        "a@example.com\n"
     );
     for (scenario, expected) in [
         ("expired", "signed_out"),
@@ -160,7 +162,7 @@ fn isolated_subscription_logins() {
     assert_eq!(list[1]["is_default"], true);
     assert_eq!(list[1]["id"], status[0]["id"]);
     let paths: serde_json::Value =
-        serde_json::from_str(&run(&["config", "--json"], "", true)).unwrap();
+        serde_json::from_str(&run(&["doctor", "--paths", "--json"], "", true)).unwrap();
     let accounts = std::path::Path::new(paths["data"].as_str().unwrap()).join("accounts");
     let before = run(&["auth", "list", "--json"], "", true);
     for provider in ["codex", "claude"] {
@@ -210,7 +212,7 @@ fn isolated_subscription_logins() {
     run(&["auth", "logout", "codex", "b@example.com"], "", true);
     assert_eq!(
         run(&["auth", "list", "codex"], "", true),
-        "codex\ta@example.com\ttrue\n"
+        "codex\ta@example.com\ttrue\tIsolated\n"
     );
     run(&["auth", "logout", "codex"], "", true);
     run(&["auth", "logout", "codex"], "", false);
@@ -240,6 +242,6 @@ fn isolated_subscription_logins() {
         "",
         true,
     );
-    assert_eq!(run(&["current", "codex"], "", true), "native\n");
+    assert_eq!(run(&["current", "codex"], "", true), "unselected\n");
     fs::remove_dir_all(root).unwrap();
 }

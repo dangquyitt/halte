@@ -22,6 +22,9 @@
 pub mod accounts;
 mod auth;
 pub mod error;
+mod history;
+#[cfg(unix)]
+mod inherit;
 pub mod overview;
 pub mod paths;
 mod profile;
