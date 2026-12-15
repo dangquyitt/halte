@@ -16,6 +16,7 @@ case "$0" in
     esac ;;
 esac
 case "$*" in
+  logout|"auth logout") mv "$file" "$dir/signed-out.json";;
   "login status") test -f "$file" ;;
   login|"login --device-auth"|"auth login --email third@example.com"|"auth login"|"auth login --claudeai") test "$EMAIL" != cancel || exit 3; printf %s "$EMAIL" > "$file" ;;
   app-server)

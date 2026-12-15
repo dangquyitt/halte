@@ -57,7 +57,7 @@ pub(super) fn execute(
     }
     for report in &reports {
         if look.pretty {
-            let email = report.email.as_deref().unwrap_or("system login");
+            let email = report.email.as_deref().unwrap_or("no profile selected");
             pretty::heading(out, look, report.provider, email)?;
             pretty::quota(out, look, &report.windows, now())?;
             continue;

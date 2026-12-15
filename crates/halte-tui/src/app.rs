@@ -52,11 +52,14 @@ impl Screen {
             return hints;
         }
         match item {
-            Item::Active(_) | Item::Native => {
-                hints.extend([("space", "set default"), ("enter", "launch once")])
+            Item::Active(_) => hints.extend([("space", "set default"), ("enter", "run once")]),
+            Item::Retained(_) => {
+                hints.extend([("enter", "sign in again"), ("D", "remove"), ("g", "group")])
             }
-            Item::Retained(_) => hints.extend([("enter", "sign in again"), ("D", "remove")]),
             Item::SignIn => hints.push(("enter", "sign in")),
+        }
+        if matches!(item, Item::Active(_)) {
+            hints.extend([("g", "group"), ("t", "auto")]);
         }
         hints.extend([("?", "more"), ("q", "quit")]);
         hints
@@ -94,7 +97,7 @@ impl Screen {
             (
                 "Use",
                 vec![
-                    ("enter", "launch once"),
+                    ("enter", "launch once without auto-switch"),
                     ("space", "set default for Halte and CLI"),
                 ],
             ),
@@ -104,8 +107,9 @@ impl Screen {
                     ("a", "add an account (sign in)"),
                     ("o", "sign out (asks y/N)"),
                     ("s", "show / hide signed-out profiles"),
+                    ("g", "manage history groups"),
+                    ("t", "toggle provider auto-switch"),
                     ("r", "refresh accounts and quota"),
-                    ("e", "show / hide duplicate logins"),
                     ("D  delete", "remove profile (asks y/N)"),
                 ],
             ),
@@ -126,9 +130,9 @@ impl Screen {
         matches!(
             (self, item),
             (Screen::Home, _)
-                | (Screen::Use { .. }, Item::Active(_) | Item::Native)
+                | (Screen::Use { .. }, Item::Active(_))
                 | (Screen::Login, Item::SignIn)
-                | (Screen::Logout { .. }, Item::Active(_) | Item::Native)
+                | (Screen::Logout { .. }, Item::Active(_))
                 | (Screen::Remove { .. }, Item::Active(_) | Item::Retained(_))
         )
     }
@@ -140,16 +144,9 @@ pub struct Account {
     pub email: String,
 }
 
-impl Account {
-    pub fn profile_id(&self) -> Option<&str> {
-        (self.id != "--native").then_some(self.id.as_str())
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Item {
     Active(Account),
-    Native,
     Retained(Account),
     SignIn,
 }
@@ -168,52 +165,35 @@ pub enum Quota {
     Failed(String),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Native {
-    Loading,
-    Cached(String),
-    Email(String),
-    SignedOut,
-    Unknown,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct Section {
     pub provider: Provider,
     pub active: Vec<Account>,
     pub retained: Vec<Account>,
     pub effective: Option<String>,
+    pub groups: std::collections::BTreeMap<String, Vec<String>>,
     pub auto: bool,
     pub quota: Quota,
     pub cached: Option<(Vec<Usage>, u64)>,
-    pub native: Native,
     pub preview: Option<Account>,
 }
 
 impl Section {
-    pub fn native_account(&self) -> Option<Account> {
-        match &self.native {
-            Native::Cached(email) | Native::Email(email) => Some(Account {
-                id: "--native".into(),
-                email: email.clone(),
-            }),
-            _ => None,
-        }
-    }
-
-    pub fn duplicate(&self) -> Option<&Account> {
-        let (Native::Cached(email) | Native::Email(email)) = &self.native else {
-            return None;
-        };
-        self.active
+    pub fn group(&self, account: &Account) -> Option<(&str, usize)> {
+        self.groups
             .iter()
-            .find(|a| a.email.eq_ignore_ascii_case(email))
+            .find(|(_, ids)| ids.contains(&account.id))
+            .map(|(name, ids)| {
+                (
+                    name.as_str(),
+                    self.active.iter().filter(|a| ids.contains(&a.id)).count(),
+                )
+            })
     }
 
     pub fn is_effective(&self, item: &Item) -> bool {
         match item {
             Item::Active(account) => self.effective.as_ref() == Some(&account.id),
-            Item::Native => self.effective.is_none(),
             _ => false,
         }
     }
@@ -226,30 +206,10 @@ pub struct Entry {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Target {
-    Native,
-    Profile(Account),
-}
-
-impl Target {
-    pub fn label(&self) -> &str {
-        match self {
-            Target::Native => "the system login",
-            Target::Profile(account) => &account.email,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Login {
         provider: Provider,
         method: SignIn,
-    },
-    LogoutNative {
-        provider: Provider,
-        email: String,
-        next_default: Option<Account>,
     },
     Logout {
         provider: Provider,
@@ -257,7 +217,7 @@ pub enum Outcome {
     },
     Run {
         provider: Provider,
-        target: Target,
+        target: Account,
     },
     Done {
         summary: String,
@@ -270,10 +230,14 @@ pub enum Effect {
     Stay,
     Quit,
     Refresh,
+    ToggleAuto(Provider),
+    SaveHistory(Provider, Account, String),
+    RenameGroup(Provider, String, String),
+    DeleteGroup(Provider, String),
     Exit(Outcome),
     SetDefault {
         provider: Provider,
-        target: Target,
+        target: Account,
         exit: bool,
     },
     Remove {
@@ -293,8 +257,143 @@ pub struct SignInChoice {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Confirmation {
     SignOut(Provider, Account),
-    SignOutNative(Provider, Account, Option<Account>),
     Remove(Entry),
+}
+
+pub struct HistoryPicker {
+    pub provider: Provider,
+    pub account: Account,
+    pub groups: Vec<(String, usize)>,
+    pub current: usize,
+    pub cursor: usize,
+    pub draft: Option<String>,
+    pub deleting: bool,
+    pub signed_out: bool,
+    pub notice: Option<&'static str>,
+}
+
+impl HistoryPicker {
+    fn new(section: &Section, account: Account) -> Self {
+        let current = section
+            .groups
+            .values()
+            .position(|ids| ids.contains(&account.id))
+            .map_or(0, |i| i + 1);
+        Self {
+            provider: section.provider,
+            signed_out: section.retained.contains(&account),
+            account,
+            groups: section
+                .groups
+                .iter()
+                .map(|(name, ids)| (name.clone(), ids.len()))
+                .collect(),
+            current,
+            cursor: current,
+            draft: None,
+            deleting: false,
+            notice: None,
+        }
+    }
+
+    pub fn row_count(&self) -> usize {
+        self.groups.len() + 1 + usize::from(!self.signed_out)
+    }
+
+    fn key(&mut self, code: KeyCode) -> Option<Effect> {
+        self.notice = None;
+        let count = self.row_count();
+        let selected = self.cursor.checked_sub(1).and_then(|i| self.groups.get(i));
+        if self.deleting {
+            self.deleting = false;
+            if matches!(code, KeyCode::Char('y' | 'Y'))
+                && let Some((name, 0)) = selected
+            {
+                return Some(Effect::DeleteGroup(self.provider, name.clone()));
+            }
+            return None;
+        }
+        let code = match code {
+            KeyCode::Char(' ') => KeyCode::Enter,
+            other => other,
+        };
+        if let Some(name) = &mut self.draft {
+            match code {
+                KeyCode::Esc => self.draft = None,
+                KeyCode::Enter if !name.is_empty() => {
+                    if let Some((old, _)) = selected {
+                        if name == old {
+                            self.draft = None;
+                        } else if self.groups.iter().any(|(group, _)| group == name) {
+                            self.notice = Some("Group name already in use");
+                        } else {
+                            return Some(Effect::RenameGroup(
+                                self.provider,
+                                old.clone(),
+                                name.clone(),
+                            ));
+                        }
+                    } else if let Some(i) = self.groups.iter().position(|(group, _)| group == name)
+                    {
+                        self.cursor = i + 1;
+                        self.draft = None;
+                    } else {
+                        return Some(Effect::SaveHistory(
+                            self.provider,
+                            self.account.clone(),
+                            name.clone(),
+                        ));
+                    }
+                }
+                KeyCode::Backspace => {
+                    name.pop();
+                }
+                KeyCode::Char(c)
+                    if name.len() < 32 && (c.is_ascii_alphanumeric() || matches!(c, '-' | '_')) =>
+                {
+                    name.push(c.to_ascii_lowercase())
+                }
+                _ => {}
+            }
+        } else {
+            match code {
+                KeyCode::Esc | KeyCode::Char('q') => return Some(Effect::Stay),
+                KeyCode::Up | KeyCode::Char('k') => self.cursor = (self.cursor + count - 1) % count,
+                KeyCode::Down | KeyCode::Char('j') => self.cursor = (self.cursor + 1) % count,
+                KeyCode::Char('r') => {
+                    if let Some((name, _)) = selected {
+                        self.draft = Some(name.clone());
+                    }
+                }
+                KeyCode::Char('D') | KeyCode::Delete => match selected {
+                    Some((_, 0)) => self.deleting = true,
+                    Some(_) => self.notice = Some("Move all accounts out first"),
+                    None => {}
+                },
+                KeyCode::Enter if self.signed_out && self.cursor != 0 => {
+                    self.notice = Some("Choose Isolated to leave")
+                }
+                KeyCode::Enter if !self.signed_out && self.cursor == count - 1 => {
+                    self.draft = Some(String::new())
+                }
+                KeyCode::Enter if self.cursor == self.current => return Some(Effect::Stay),
+                KeyCode::Enter => {
+                    let name = if self.cursor == 0 {
+                        String::new()
+                    } else {
+                        self.groups[self.cursor - 1].0.clone()
+                    };
+                    return Some(Effect::SaveHistory(
+                        self.provider,
+                        self.account.clone(),
+                        name,
+                    ));
+                }
+                _ => {}
+            }
+        }
+        None
+    }
 }
 
 pub struct App {
@@ -302,13 +401,11 @@ pub struct App {
     pub sections: Vec<Section>,
     pub cursor: usize,
     pub show_retained: bool,
-    pub expanded: bool,
-    navigated: bool,
-    pending: Option<(Provider, String, Effect)>,
     // Remember rows by identity since background updates can move them.
     remembered: Vec<Entry>,
     pub confirm: Option<Confirmation>,
     pub message: Option<(Level, String)>,
+    pub history: Option<HistoryPicker>,
     pub help: bool,
     pub sign_in: Option<SignInChoice>,
     pub default_sign_in: SignIn,
@@ -321,12 +418,10 @@ impl App {
             sections,
             cursor: 0,
             show_retained: false,
-            expanded: false,
-            navigated: false,
-            pending: None,
             remembered: Vec::new(),
             confirm: None,
             message: None,
+            history: None,
             help: false,
             sign_in: None,
             default_sign_in: SignIn::for_environment(),
@@ -354,22 +449,7 @@ impl App {
     }
 
     pub fn items(&self, section: &Section) -> Vec<Item> {
-        let duplicate = section.duplicate();
-        let merge = !self.expanded && !matches!(self.screen, Screen::Remove { .. });
-        let mut items = vec![];
-        for account in &section.active {
-            if merge && Some(account) == duplicate && section.effective.is_none() {
-                continue;
-            }
-            items.push(Item::Active(account.clone()));
-        }
-        if let Native::Cached(email) | Native::Email(email) = &section.native
-            && (!merge || duplicate.is_none() || section.effective.is_none())
-        {
-            let position =
-                items.partition_point(|item| matches!(item, Item::Active(a) if &a.email <= email));
-            items.insert(position, Item::Native);
-        }
+        let mut items: Vec<_> = section.active.iter().cloned().map(Item::Active).collect();
         if self.show_retained || matches!(self.screen, Screen::Remove { .. }) {
             items.extend(section.retained.iter().cloned().map(Item::Retained));
         }
@@ -401,7 +481,6 @@ impl App {
         };
         match &entries[index].item {
             Item::Active(a) => Some(a.clone()),
-            Item::Native => section.native_account(),
             _ => None,
         }
     }
@@ -448,28 +527,7 @@ impl App {
             .map(|(index, _)| index)
     }
 
-    pub fn set_native(&mut self, provider: Provider, native: Native) {
-        let previous = self.selected();
-        if let Some(section) = self.sections.iter_mut().find(|s| s.provider == provider) {
-            let initial = section.native == Native::Loading;
-            section.native = native;
-            if initial
-                && !self.navigated
-                && previous.as_ref().is_some_and(|e| e.provider == provider)
-                && section.effective.is_none()
-                && let Some(index) = self.preferred_row(&self.entries(), provider)
-            {
-                self.cursor = index;
-            } else {
-                self.restore(previous);
-            }
-        }
-    }
-
     pub fn focus_account(&mut self, provider: Provider, id: &str) {
-        self.navigated = self
-            .section(provider)
-            .is_some_and(|s| s.active.iter().any(|a| a.id == id));
         let entries = self.entries();
         if let Some(index) = entries
             .iter()
@@ -536,45 +594,7 @@ impl App {
         if !KeyModifiers::SHIFT.contains(key.modifiers) {
             return Ok(Effect::Stay);
         }
-        if self.pending.take().is_some() && key.code == KeyCode::Esc {
-            self.message = None;
-            return Ok(Effect::Stay);
-        }
-        let effect = self.key(key.code);
-        // Cached emails are display hints. Never route a launch through a stale login.
-        if let Effect::Exit(Outcome::Run {
-            provider,
-            target: Target::Native,
-        }) = &effect
-            && let Some(Native::Cached(email)) = self.section(*provider).map(|s| &s.native)
-        {
-            self.pending = Some((*provider, email.clone(), effect));
-            self.message = Some((Level::Info, "checking login… · Esc cancel".into()));
-            return Ok(Effect::Stay);
-        }
-        Ok(effect)
-    }
-
-    pub fn resume_verified(&mut self, provider: Provider) -> Option<Effect> {
-        let (waiting, email, _) = self.pending.as_ref()?;
-        if *waiting != provider {
-            return None;
-        }
-        let verified = matches!(
-            self.section(provider).map(|s| &s.native),
-            Some(Native::Email(current)) if current.eq_ignore_ascii_case(email)
-        );
-        let (_, _, effect) = self.pending.take()?;
-        if verified {
-            self.message = None;
-            Some(effect)
-        } else {
-            self.message = Some((
-                Level::Warn,
-                "login changed or unavailable · select again".into(),
-            ));
-            None
-        }
+        Ok(self.key(key.code))
     }
 
     fn ask_sign_in(&mut self, provider: Provider) -> Effect {
@@ -613,7 +633,13 @@ impl App {
     }
 
     fn key(&mut self, code: KeyCode) -> Effect {
-        self.navigated = true;
+        if let Some(picker) = &mut self.history {
+            if let Some(effect) = picker.key(code) {
+                self.history = None;
+                return effect;
+            }
+            return Effect::Stay;
+        }
         if let Some(effect) = self.choose_sign_in(code) {
             return effect;
         }
@@ -622,13 +648,6 @@ impl App {
                 return match confirm {
                     Confirmation::SignOut(provider, account) => {
                         Effect::Exit(Outcome::Logout { provider, account })
-                    }
-                    Confirmation::SignOutNative(provider, account, next_default) => {
-                        Effect::Exit(Outcome::LogoutNative {
-                            provider,
-                            email: account.email,
-                            next_default,
-                        })
                     }
                     Confirmation::Remove(entry) => self.removal(entry),
                 };
@@ -675,12 +694,6 @@ impl App {
                 self.message = Some((Level::Info, label.into()));
                 Effect::Stay
             }
-            KeyCode::Char('e') if self.visible().any(|s| s.duplicate().is_some()) => {
-                let previous = self.selected();
-                self.expanded = !self.expanded;
-                self.restore(previous);
-                Effect::Stay
-            }
             KeyCode::Char(c) if self.screen == Screen::Home => self.shortcut(c),
             KeyCode::Delete if self.screen == Screen::Home => self.shortcut('D'),
             _ => Effect::Stay,
@@ -708,6 +721,16 @@ impl App {
             return Effect::Stay;
         };
         match key {
+            't' => Effect::ToggleAuto(entry.provider),
+            'g' => match entry.item {
+                Item::Active(account) | Item::Retained(account) => {
+                    self.history = self
+                        .section(entry.provider)
+                        .map(|s| HistoryPicker::new(s, account));
+                    Effect::Stay
+                }
+                _ => self.unsupported("edit history"),
+            },
             ' ' => self.set_default(entry),
             'a' => self.ask_sign_in(entry.provider),
             'o' => self.logout(entry),
@@ -716,10 +739,9 @@ impl App {
         }
     }
 
-    fn target(entry: &Entry) -> Option<Target> {
+    fn target(entry: &Entry) -> Option<Account> {
         match &entry.item {
-            Item::Active(account) => Some(Target::Profile(account.clone())),
-            Item::Native => Some(Target::Native),
+            Item::Active(account) => Some(account.clone()),
             _ => None,
         }
     }
@@ -754,28 +776,6 @@ impl App {
         match entry.item {
             Item::Active(account) => {
                 self.confirm = Some(Confirmation::SignOut(entry.provider, account));
-                Effect::Stay
-            }
-            Item::Native => {
-                if let Some(account) = self
-                    .section(entry.provider)
-                    .and_then(Section::native_account)
-                {
-                    let next_default = self
-                        .section(entry.provider)
-                        .and_then(|s| {
-                            s.active
-                                .iter()
-                                .filter(|a| !a.email.eq_ignore_ascii_case(&account.email))
-                                .min_by_key(|a| s.effective.as_ref() != Some(&a.id))
-                        })
-                        .cloned();
-                    self.confirm = Some(Confirmation::SignOutNative(
-                        entry.provider,
-                        account,
-                        next_default,
-                    ));
-                }
                 Effect::Stay
             }
             _ => {
@@ -834,10 +834,10 @@ mod tests {
             active: ids.iter().map(|id| account(id)).collect(),
             retained: vec![account("old")],
             effective: effective.map(Into::into),
+            groups: Default::default(),
             auto: false,
             quota: Quota::Loading,
             cached: None,
-            native: Native::Email("local@example.com".into()),
             preview: None,
         }
     }
@@ -853,19 +853,123 @@ mod tests {
     }
 
     #[test]
+    fn auto_targets_the_highlighted_provider() {
+        let mut app = app(Screen::Home);
+        assert_eq!(
+            app.key(KeyCode::Char('t')),
+            Effect::ToggleAuto(Provider::Codex)
+        );
+        app.key(KeyCode::Tab);
+        assert_eq!(
+            app.key(KeyCode::Char('t')),
+            Effect::ToggleAuto(Provider::Claude)
+        );
+    }
+
+    #[test]
+    fn signed_out_profiles_can_leave_but_cannot_join() {
+        let mut app = app(Screen::Home);
+        let profile = account("old");
+        app.sections[0].retained.push(profile.clone());
+        app.sections[0]
+            .groups
+            .insert("work".into(), vec![profile.id.clone()]);
+        let mut picker = HistoryPicker::new(&app.sections[0], profile.clone());
+        assert_eq!(picker.row_count(), 2);
+        assert_eq!(picker.key(KeyCode::Enter), None);
+        picker.key(KeyCode::Down);
+        assert_eq!(
+            picker.key(KeyCode::Enter),
+            Some(Effect::SaveHistory(Provider::Codex, profile, String::new()))
+        );
+    }
+
+    #[test]
+    fn group_management_uses_existing_keys_and_protects_members() {
+        let mut app = app(Screen::Home);
+        app.sections[0]
+            .groups
+            .insert("work".into(), vec!["b".into()]);
+        app.sections[0].groups.insert("empty".into(), vec![]);
+        app.key(KeyCode::Char('g'));
+        app.key(KeyCode::Char('D'));
+        assert!(app.history.as_ref().unwrap().notice.is_some());
+        assert_eq!(app.key(KeyCode::Char('y')), Effect::Stay);
+        app.key(KeyCode::Char('r'));
+        app.key(KeyCode::Char('2'));
+        assert_eq!(
+            app.key(KeyCode::Enter),
+            Effect::RenameGroup(Provider::Codex, "work".into(), "work2".into())
+        );
+        app.key(KeyCode::Char('g'));
+        app.key(KeyCode::Char('k'));
+        app.key(KeyCode::Delete);
+        assert_eq!(app.key(KeyCode::Char(' ')), Effect::Stay);
+        assert!(!app.history.as_ref().unwrap().deleting);
+        app.key(KeyCode::Delete);
+        app.key(KeyCode::Esc);
+        assert!(!app.history.as_ref().unwrap().deleting);
+        app.key(KeyCode::Char('D'));
+        assert_eq!(
+            app.key(KeyCode::Char('y')),
+            Effect::DeleteGroup(Provider::Codex, "empty".into())
+        );
+    }
+
+    #[test]
+    fn history_picker_joins_creates_and_leaves_groups() {
+        for pick in [KeyCode::Enter, KeyCode::Char(' ')] {
+            let mut app = app(Screen::Home);
+            app.sections[0]
+                .groups
+                .insert("work".into(), vec!["a".into()]);
+            let save = |name: &str| Effect::SaveHistory(Provider::Codex, account("b"), name.into());
+            app.key(KeyCode::Char('g'));
+            app.key(KeyCode::Down);
+            assert_eq!(app.key(pick), save("work"));
+            app.sections[0]
+                .groups
+                .get_mut("work")
+                .unwrap()
+                .push("b".into());
+            app.key(KeyCode::Char('g'));
+            assert_eq!(app.history.as_ref().unwrap().cursor, 1);
+            app.key(KeyCode::Up);
+            assert_eq!(app.key(pick), save(""));
+            app.key(KeyCode::Char('g'));
+            app.key(KeyCode::Down);
+            app.key(pick);
+            for c in "qa-1".chars() {
+                assert_eq!(app.key(KeyCode::Char(c)), Effect::Stay);
+            }
+            assert_eq!(app.key(pick), save("qa-1"));
+            app.key(KeyCode::Char('g'));
+            app.key(KeyCode::Esc);
+            assert!(app.history.is_none());
+            app.key(KeyCode::Char('g'));
+            app.key(KeyCode::Char('r'));
+            app.key(KeyCode::Char('2'));
+            assert_eq!(
+                app.key(pick),
+                Effect::RenameGroup(Provider::Codex, "work".into(), "work2".into())
+            );
+        }
+    }
+
+    #[test]
     fn screens_show_only_their_items() {
         let cases = [
-            ("home", Screen::Home, 7),
-            ("use all", Screen::Use { provider: None }, 5),
+            ("home", Screen::Home, 5),
+            ("use all", Screen::Use { provider: None }, 3),
             (
                 "use codex",
                 Screen::Use {
                     provider: Some(Provider::Codex),
                 },
-                3,
+                2,
             ),
             ("login", Screen::Login, 2),
-            ("logout", Screen::Logout { provider: None }, 5),
+            ("logout", Screen::Logout { provider: None }, 3),
             ("remove", Screen::Remove { provider: None }, 5),
         ];
         for (name, screen, count) in cases {
@@ -879,37 +983,9 @@ mod tests {
         assert_eq!(app.selected().unwrap().item, Item::Active(account("b")));
         app.key(KeyCode::Up);
         app.key(KeyCode::Up);
-        assert_eq!(app.cursor, 2);
+        assert_eq!(app.cursor, 1);
         app.key(KeyCode::Down);
         assert_eq!(app.cursor, 0);
-    }
-
-    #[test]
-    fn matching_logins_keep_distinct_launch_targets() {
-        let mut app = app(Screen::Home);
-        app.set_native(Provider::Codex, Native::Email("a@example.com".into()));
-        assert!(
-            !app.entries()
-                .iter()
-                .any(|e| e.provider == Provider::Codex && e.item == Item::Native)
-        );
-        app.key(KeyCode::Char('e'));
-        app.cursor = 1;
-        assert!(matches!(
-            app.key(KeyCode::Enter),
-            Effect::Exit(Outcome::Run {
-                target: Target::Native,
-                ..
-            })
-        ));
-        app.cursor = 0;
-        assert!(matches!(
-            app.key(KeyCode::Enter),
-            Effect::Exit(Outcome::Run {
-                target: Target::Profile(_),
-                ..
-            })
-        ));
     }
 
     #[test]
@@ -936,9 +1012,9 @@ mod tests {
     fn keys_follow_the_keymap() {
         let cases = [
             ("j moves down", KeyCode::Char('j'), 1),
-            ("k wraps to the last row", KeyCode::Char('k'), 3),
-            ("tab switches provider", KeyCode::Tab, 5),
-            ("backtab switches provider", KeyCode::BackTab, 5),
+            ("k wraps to the last row", KeyCode::Char('k'), 2),
+            ("tab switches provider", KeyCode::Tab, 3),
+            ("backtab switches provider", KeyCode::BackTab, 3),
             ("h is not bound", KeyCode::Char('h'), 0),
             ("l is not bound", KeyCode::Char('l'), 0),
         ];
@@ -962,11 +1038,11 @@ mod tests {
         let expected = [
             Effect::Exit(Outcome::Run {
                 provider: Provider::Codex,
-                target: Target::Profile(account("b")),
+                target: account("b"),
             }),
             Effect::SetDefault {
                 provider: Provider::Codex,
-                target: Target::Profile(account("b")),
+                target: account("b"),
                 exit: false,
             },
             Effect::Stay,
@@ -998,10 +1074,10 @@ mod tests {
         app.key(KeyCode::Up);
         let codex = app.selected();
         app.key(KeyCode::Right);
-        assert_eq!(app.selected().unwrap().item, Item::Native);
+        assert_eq!(app.selected().unwrap().item, Item::Active(account("c")));
         app.key(KeyCode::Up);
         let claude = app.selected();
-        assert_eq!(claude.as_ref().unwrap().item, Item::Active(account("c")));
+        assert_eq!(claude.as_ref().unwrap().item, Item::SignIn);
         app.key(KeyCode::Left);
         assert_eq!(app.selected(), codex);
         app.key(KeyCode::Tab);
@@ -1032,14 +1108,14 @@ mod tests {
         app.key(KeyCode::Down);
         let before = app.selected();
         app.key(KeyCode::Tab);
-        app.set_native(Provider::Codex, Native::Email("a@example.com".into()));
+        app.sections[0].active.pop();
         app.key(KeyCode::Tab);
         assert_eq!(app.selected(), before);
     }
 
     #[test]
     fn enter_maps_to_the_screen_action() {
-        let b = Target::Profile(account("b"));
+        let b = account("b");
         let cases = [
             (
                 "default",
@@ -1142,41 +1218,6 @@ mod tests {
     }
 
     #[test]
-    fn native_logout_ignores_unrelated_keys() {
-        let mut app = app(Screen::Home);
-        app.cursor = 2;
-        app.key(KeyCode::Char('o'));
-        assert_eq!(app.key(KeyCode::Char('l')), Effect::Stay);
-        assert!(app.confirm.is_none());
-    }
-
-    #[test]
-    fn native_logout_requires_explicit_confirmation() {
-        let mut app = app(Screen::Home);
-        app.cursor = 2;
-        assert_eq!(app.selected().unwrap().item, Item::Native);
-        assert_eq!(app.key(KeyCode::Char('o')), Effect::Stay);
-        assert!(matches!(app.confirm, Some(Confirmation::SignOutNative(..))));
-        assert_eq!(
-            app.key(KeyCode::Char('y')),
-            Effect::Exit(Outcome::LogoutNative {
-                provider: Provider::Codex,
-                email: "local@example.com".into(),
-                next_default: Some(account("b")),
-            })
-        );
-        assert_eq!(
-            app.key(KeyCode::Char(' ')),
-            Effect::SetDefault {
-                provider: Provider::Codex,
-                target: Target::Native,
-                exit: false
-            }
-        );
-        assert_eq!(app.key(KeyCode::Char('q')), Effect::Quit);
-    }
-
-    #[test]
     fn quota_follows_cursor_without_switching_default() {
         let mut app = app(Screen::Home);
         let preview = |app: &App| app.preview_for(&app.sections[0]);
@@ -1192,7 +1233,7 @@ mod tests {
     #[test]
     fn empty_home_only_offers_sign_in_until_signed_out_profiles_are_requested() {
         let mut app = App::new(Screen::Home, vec![section(Provider::Codex, &[], None)]);
-        app.set_native(Provider::Codex, Native::SignedOut);
+
         assert_eq!(app.entries().len(), 1);
         assert_eq!(app.selected().unwrap().item, Item::SignIn);
         app.key(KeyCode::Char('s'));
@@ -1201,49 +1242,5 @@ mod tests {
         assert!(matches!(app.selected().unwrap().item, Item::Retained(_)));
         app.key(KeyCode::Char('s'));
         assert_eq!(app.selected().unwrap().item, Item::SignIn);
-    }
-
-    #[test]
-    fn space_selects_native_without_waiting_for_the_background_probe() {
-        let mut app = app(Screen::Home);
-        app.set_native(Provider::Codex, Native::Cached("local@example.com".into()));
-        app.cursor = 2;
-        assert_eq!(
-            app.handle_key(KeyEvent::from(KeyCode::Char(' '))).unwrap(),
-            Effect::SetDefault {
-                provider: Provider::Codex,
-                target: Target::Native,
-                exit: false
-            }
-        );
-        assert_eq!(app.resume_verified(Provider::Codex), None);
-    }
-
-    #[test]
-    fn cached_launch_resumes_only_after_confirmation_unless_cancelled() {
-        for cancel in [false, true] {
-            let mut app = app(Screen::Home);
-            app.set_native(Provider::Codex, Native::Cached("local@example.com".into()));
-            app.cursor = 2;
-            assert_eq!(
-                app.handle_key(KeyEvent::from(KeyCode::Enter)).unwrap(),
-                Effect::Stay
-            );
-            assert_eq!(app.resume_verified(Provider::Claude), None);
-            if cancel {
-                assert_eq!(
-                    app.handle_key(KeyEvent::from(KeyCode::Esc)).unwrap(),
-                    Effect::Stay
-                );
-            }
-            app.set_native(Provider::Codex, Native::Email("local@example.com".into()));
-            assert_eq!(
-                app.resume_verified(Provider::Codex),
-                (!cancel).then_some(Effect::Exit(Outcome::Run {
-                    provider: Provider::Codex,
-                    target: Target::Native
-                }))
-            );
-        }
     }
 }

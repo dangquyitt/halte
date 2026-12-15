@@ -8,11 +8,10 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+pub(crate) const LOGIN_CONFIG: &str = "cli_auth_credentials_store = \"file\"\n";
+
 pub(super) fn login(data: &Path, method: crate::accounts::SignIn) -> io::Result<()> {
-    fs::write(
-        data.join("config.toml"),
-        "cli_auth_credentials_store = \"file\"\n",
-    )?;
+    fs::write(data.join("config.toml"), LOGIN_CONFIG)?;
     let args: &[&str] = match method {
         crate::accounts::SignIn::Browser => &["login"],
         crate::accounts::SignIn::Link => &["login", "--device-auth"],

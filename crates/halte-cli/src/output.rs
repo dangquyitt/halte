@@ -14,35 +14,35 @@ pub enum ListFormat {
 
 pub fn profiles(
     out: &mut impl Write,
-    rows: &[(Provider, Profile)],
+    rows: &[(Provider, Profile, Option<String>)],
     format: ListFormat,
 ) -> io::Result<()> {
     if matches!(format, ListFormat::Json) {
         let records: Vec<_> = rows
             .iter()
-            .map(|(provider, p)| {
+            .map(|(provider, p, group)| {
                 json!({
                     "provider": provider.as_str(),
                     "email": p.email,
                     "id": p.id,
-                    "is_default": p.is_default
+                    "is_default": p.is_default, "group":group
                 })
             })
             .collect();
         return writeln!(out, "{}", serde_json::to_string(&records)?);
     }
-    for (provider, profile) in rows {
+    for (provider, profile, group) in rows {
         write!(out, "{provider}\t{}\t{}", profile.email, profile.is_default)?;
         if matches!(format, ListFormat::TsvWithIds) {
             write!(out, "\t{}", profile.id)?;
         }
-        writeln!(out)?;
+        writeln!(out, "\t{}", group.as_deref().unwrap_or("Isolated"))?;
     }
     Ok(())
 }
 
 pub fn selected_email(profile: Option<&Profile>) -> &str {
-    profile.map_or("native", |p| p.email.as_str())
+    profile.map_or("unselected", |p| p.email.as_str())
 }
 
 pub fn status(
@@ -76,7 +76,7 @@ pub fn live_status(out: &mut impl Write, checks: Vec<StatusCheck>, json: bool) -
     let mut failed = false;
     for (provider, result) in checks {
         let (profile, state) = match result {
-            Ok(None) => (None, "native"),
+            Ok(None) => (None, "unselected"),
             Ok(Some((profile, status))) => {
                 failed |= status != LoginStatus::SignedIn;
                 let state = match status {
@@ -126,28 +126,29 @@ mod tests {
             email: "me@example.com".into(),
             is_default: true,
         };
-        let rows = [(Provider::Codex, profile)];
+        let rows = [(Provider::Codex, profile, Some("work".into()))];
         let mut out = Vec::new();
         profiles(&mut out, &rows, ListFormat::Tsv)?;
-        assert_eq!(out, b"codex\tme@example.com\ttrue\n");
+        assert_eq!(out, b"codex\tme@example.com\ttrue\twork\n");
 
         out.clear();
         profiles(&mut out, &rows, ListFormat::TsvWithIds)?;
-        assert_eq!(out, b"codex\tme@example.com\ttrue\tabc\n");
+        assert_eq!(out, b"codex\tme@example.com\ttrue\tabc\twork\n");
 
         out.clear();
         profiles(&mut out, &rows, ListFormat::Json)?;
         let records: serde_json::Value = serde_json::from_slice(&out)?;
         assert_eq!(records[0]["id"], "abc");
+        assert_eq!(records[0]["group"], "work");
         Ok(())
     }
 
     #[test]
-    fn native_status_has_no_account_identifiers() -> io::Result<()> {
+    fn unselected_status_has_no_account_identifiers() -> io::Result<()> {
         let mut out = Vec::new();
         let rows = [(Provider::Claude, None)];
         status(&mut out, &rows, false)?;
-        assert_eq!(out, b"claude\tnative\n");
+        assert_eq!(out, b"claude\tunselected\n");
         out.clear();
         status(&mut out, &rows, true)?;
         let value: serde_json::Value = serde_json::from_slice(&out)?;

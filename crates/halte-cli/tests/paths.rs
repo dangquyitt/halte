@@ -29,7 +29,7 @@ fn native_layout_and_profile_selection() -> std::io::Result<()> {
     let state = data.join("state");
     let cache = data.join("cache");
 
-    let paths = String::from_utf8(run(&["config"])).unwrap();
+    let paths = String::from_utf8(run(&["doctor", "--paths"])).unwrap();
     for (key, path) in [
         ("config", &config),
         ("data", &data),
@@ -43,16 +43,16 @@ fn native_layout_and_profile_selection() -> std::io::Result<()> {
             "{paths}"
         );
     }
-    let json: serde_json::Value = serde_json::from_slice(&run(&["config", "--json"])).unwrap();
+    let json: serde_json::Value =
+        serde_json::from_slice(&run(&["doctor", "--paths", "--json"])).unwrap();
     assert_eq!(json["data"], data.to_str().unwrap());
-    assert_eq!(
-        run(&["auth", "status", "codex", "--local"]),
-        b"codex\tnative\n"
-    );
+    assert_eq!(run(&["current", "codex"]), b"unselected\n");
     assert_eq!(run(&["auth", "list", "--json"]), b"[]\n");
     assert!(run(&["auth", "list"]).is_empty());
     assert!(!home.exists());
-    run(&["use", "codex", "--native"]);
+    run(&["auto", "codex", "off"]);
+    fs::write(state.join("codex"), "--native")?;
+    assert_eq!(run(&["current", "codex"]), b"unselected\n");
     let accounts = data.join("accounts");
     let active = state.clone();
     for path in [&accounts, &active, &config, &cache] {
@@ -69,14 +69,14 @@ fn native_layout_and_profile_selection() -> std::io::Result<()> {
         )?;
     }
     fs::write(active.join("codex"), id)?;
-    run(&["config"]);
+    run(&["doctor", "--paths"]);
     assert_eq!(
         run(&["auth", "list", "claude"]),
-        b"claude\tme@example.com\tfalse\n"
+        b"claude\tme@example.com\tfalse\tIsolated\n"
     );
     assert_eq!(
         run(&["auth", "list"]),
-        b"codex\tme@example.com\ttrue\nclaude\tme@example.com\tfalse\n"
+        b"codex\tme@example.com\ttrue\tIsolated\nclaude\tme@example.com\tfalse\tIsolated\n"
     );
     // Hold the same advisory lock as a concurrent Codex login.
     let lock = fs::File::create(active.join("codex.lock"))?;
@@ -85,15 +85,15 @@ fn native_layout_and_profile_selection() -> std::io::Result<()> {
         .env_clear()
         .env("HOME", &home)
         .env("XDG_DATA_HOME", home.join("custom data"))
-        .args(["use", "codex", "--native"])
+        .args(["use", "codex", "me@example.com"])
         .output()?;
     assert_eq!(busy.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&busy.stderr).contains("update in progress"));
     assert_eq!(run(&["current", "codex"]), b"me@example.com\n");
-    run(&["use", "claude", "--native"]);
+    run(&["use", "claude", "me@example.com"]);
     drop(lock);
-    run(&["use", "codex", "--native"]);
-    assert_eq!(run(&["current", "codex"]), b"native\n");
+    run(&["use", "codex", "me@example.com"]);
+    assert_eq!(run(&["current", "codex"]), b"me@example.com\n");
     fs::remove_dir_all(home)
 }
 
@@ -123,9 +123,13 @@ fn custom_home_and_auto_settings() -> std::io::Result<()> {
             .unwrap()
     };
     let custom = home.join("another store");
-    assert!(run(&["use", "codex", "--native"], &custom).status.success());
+    assert!(run(&["auto", "codex", "off"], &custom).status.success());
     assert!(custom.join("config.toml").exists());
-    assert!(!run(&["config"], Path::new("relative")).status.success());
+    assert!(
+        !run(&["doctor", "--paths"], Path::new("relative"))
+            .status
+            .success()
+    );
     assert!(!root.exists());
     assert_eq!(
         fs::metadata(custom.join("config.toml"))?

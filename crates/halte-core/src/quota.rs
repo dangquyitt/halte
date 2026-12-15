@@ -178,40 +178,32 @@ impl Accounts {
     /// Codex asks its app server. Claude reuses a reading younger than ten minutes
     /// and otherwise asks Anthropic's OAuth usage endpoint, honoring rate limits.
     pub fn quota(&self) -> io::Result<Vec<Window>> {
-        self.read_quota(self.current()?)
+        self.read_quota(
+            self.current()?
+                .ok_or(crate::error::AccountError::NoSelection)?,
+        )
     }
 
-    /// Read usage without switching defaults. None selects the original CLI.
+    /// Read usage without switching defaults.
     ///
     /// # Errors
     ///
     /// The profile is unavailable or the provider could not report usage.
-    pub fn quota_for(&self, id: Option<&str>) -> io::Result<Vec<Window>> {
-        self.read_quota(id.map(|id| self.resolve(id)).transpose()?)
+    pub fn quota_for(&self, id: &str) -> io::Result<Vec<Window>> {
+        self.read_quota(self.resolve(id)?)
     }
 
-    fn read_quota(&self, profile: Option<Profile>) -> io::Result<Vec<Window>> {
-        match (profile, self.provider) {
-            (Some(profile), Provider::Codex) => self.usage(&profile),
-            (None, Provider::Codex) => {
-                let account = codex::query(None, true)?
-                    .ok_or_else(|| io::Error::other("the system Codex login is signed out"))?;
-                let windows = windows(&account["limits"], false)?;
-                self.save_snapshot(&self.cache.join("native.json"), &windows)?;
-                Ok(windows)
-            }
-            (profile, Provider::Claude) => {
-                let data = profile.map(|p| self.store.data_dir(&p)).transpose()?;
-                let path = match &data {
-                    Some(data) => self.snapshot_path(data),
-                    None => self.cache.join("native.json"),
-                };
-                self.claude_live(&path, data.as_deref())
+    fn read_quota(&self, profile: Profile) -> io::Result<Vec<Window>> {
+        match self.provider {
+            Provider::Codex => self.usage(&profile),
+            Provider::Claude => {
+                let data = self.store.data_dir(&profile)?;
+                self.claude_live(&self.snapshot_path(&data), &data)
             }
         }
     }
 
-    fn claude_live(&self, path: &Path, config_dir: Option<&Path>) -> io::Result<Vec<Window>> {
+    fn claude_live(&self, path: &Path, config_dir: &Path) -> io::Result<Vec<Window>> {
         if let Some(windows) = fresh_snapshot(path, LIVE_TTL_SECONDS) {
             return Ok(windows);
         }
@@ -274,23 +266,23 @@ impl Accounts {
     ///
     /// The selection or the profile directory could not be read.
     pub fn cached_quota(&self) -> io::Result<Option<CachedQuota>> {
-        self.read_cache(self.current()?)
+        match self.current()? {
+            Some(profile) => self.read_cache(profile),
+            None => Ok(None),
+        }
     }
 
-    /// Read cached usage for a profile or the original CLI without switching defaults.
+    /// Read cached usage for a profile without switching defaults.
     ///
     /// # Errors
     ///
     /// The profile or its data directory is unavailable.
-    pub fn cached_quota_for(&self, id: Option<&str>) -> io::Result<Option<CachedQuota>> {
-        self.read_cache(id.map(|id| self.resolve(id)).transpose()?)
+    pub fn cached_quota_for(&self, id: &str) -> io::Result<Option<CachedQuota>> {
+        self.read_cache(self.resolve(id)?)
     }
 
-    fn read_cache(&self, profile: Option<Profile>) -> io::Result<Option<CachedQuota>> {
-        let path = match profile {
-            Some(profile) => self.snapshot_path(&self.store.data_dir(&profile)?),
-            None => self.cache.join("native.json"),
-        };
+    fn read_cache(&self, profile: Profile) -> io::Result<Option<CachedQuota>> {
+        let path = self.snapshot_path(&self.store.data_dir(&profile)?);
         let Ok(raw) = fs::read(path) else {
             return Ok(None);
         };
@@ -336,6 +328,9 @@ impl Accounts {
     }
 
     pub(crate) fn choose_available(&self, current: Profile) -> io::Result<Profile> {
+        let Some(group) = self.group_for(&current)? else {
+            return Ok(current);
+        };
         let Ok(limits) = self.usage(&current) else {
             return Ok(current);
         };
@@ -345,7 +340,7 @@ impl Accounts {
             return Ok(current);
         }
         for other in self.list()? {
-            if other.id == current.id {
+            if other.id == current.id || self.group_for(&other)?.as_ref() != Some(&group) {
                 continue;
             }
             let Ok(available) = self.usage(&other) else {
@@ -375,17 +370,19 @@ impl Accounts {
             if !crate::settings::enabled(&self.settings, self.provider)?
                 || self.current()?.is_none_or(|p| p.id != current.id)
                 || !self.list()?.iter().any(|p| p.id == other.id)
+                || self.group_for(&current)?.as_ref() != Some(&group)
+                || self.group_for(&other)?.as_ref() != Some(&group)
             {
                 return Err(io::Error::other("selection changed; retry the launch"));
             }
             self.store.select(&other.id)?;
             eprintln!(
-                "halte: {} limit reached; switched to {}",
-                self.provider, other.email
+                "halte: {} quota exhausted · switched within {group} · {} → {}",
+                self.provider, current.email, other.email
             );
             return Ok(other);
         }
-        eprintln!("halte: limit reached; no verified alternative available");
+        eprintln!("halte: quota exhausted · no verified alternative in {group}");
         Ok(current)
     }
 }

@@ -25,9 +25,30 @@ fn storage_ready(path: &Path) -> io::Result<()> {
 pub(super) fn execute(
     filter: Option<Provider>,
     paths: &AppPaths,
+    paths_only: bool,
+    json: bool,
     look: Look,
     out: &mut impl Write,
 ) -> io::Result<()> {
+    let dirs = [
+        ("config", &paths.config),
+        ("data", &paths.data),
+        ("state", &paths.state),
+        ("cache", &paths.cache),
+    ];
+    if paths_only {
+        if json {
+            return writeln!(
+                out,
+                "{}",
+                serde_json::json!(std::collections::BTreeMap::from(dirs))
+            );
+        }
+        for (key, path) in dirs {
+            writeln!(out, "{key}\t{}", path.display())?;
+        }
+        return Ok(());
+    }
     let mut checks = Vec::new();
     let mut ok = true;
     checks.push((
@@ -97,7 +118,14 @@ pub(super) fn execute(
             }
         }
     }
-    if look.pretty {
+    if json {
+        let rows:Vec<_>=checks.iter().map(|(level,name,detail)| serde_json::json!({"name":name,"ok":matches!(level,Level::Ok),"detail":detail})).collect();
+        writeln!(
+            out,
+            "{}",
+            serde_json::json!({"ok":ok,"paths":std::collections::BTreeMap::from(dirs),"checks":rows})
+        )?;
+    } else if look.pretty {
         pretty::checks(out, look, &checks)?;
     } else {
         for (level, name, detail) in &checks {

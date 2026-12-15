@@ -1,39 +1,44 @@
 # Storage and privacy
 
-Halte manages a login directory for each account. On Unix, accounts share local conversation history and selected settings. Anyone with access to the shared files can read them, regardless of which account is selected.
+## Session history
 
-## Shared history
+Each managed account starts with private history. On Unix, [join a group](cli.md#session-history) to resume conversations across accounts of the same provider. Group data lives in `accounts/<provider>/groups/<name>/`. Anyone who joins a group can read its existing history. Groups organize local files and do not enforce OS access control.
 
-On every managed launch, Halte links the following paths in the profile’s `data/` directory to the provider’s home. Sharing is always enabled on Unix.
+**Close running sessions before changing groups or resuming from another account.** At launch Halte points history links at the selected directory. Changing membership leaves all existing conversations in place. There is no migration or backup. Older versions used the native home for history. Those sessions remain available through the native CLI. If a real file or directory blocks a history link, Halte stops and shows its path.
 
-| Provider | Shared paths | Linked only if already present in the provider home |
-| --- | --- | --- |
-| Codex (`~/.codex`) | `sessions/`, `archived_sessions/`, `history.jsonl`, `session_index.jsonl`, `skills/`, `plugins/`, `rules/` | `config.toml`, `AGENTS.md` |
-| Claude Code (`~/.claude`) | `projects/`, `file-history/`, `history.jsonl`, `skills/`, `plugins/`, `commands/`, `agents/`, `plans/`, `output-styles/` | `settings.json`, `CLAUDE.md` |
+### User configuration
 
-Codex also uses `~/.codex` for `CODEX_SQLITE_HOME`. Claude account metadata and user MCP servers in `~/.claude.json` stay separate. Project MCP settings stay in the project. Edits to shared configuration can change routing, hooks and commands for managed and native sessions.
+On Unix, configure [Codex](https://developers.openai.com/codex/config-basic/) in `~/.codex` and [Claude Code](https://code.claude.com/docs/en/settings) in `~/.claude`. Halte refreshes each profile at its next managed launch. Both isolated and grouped accounts inherit user settings. Project configuration stays in the project.
 
-### Codex sessions from every account
+| Provider | Isolated or grouped history | Shared directories | Files copied into each profile |
+| --- | --- | --- | --- |
+| Codex | `sessions/`, `archived_sessions/`, `history.jsonl`, `session_index.jsonl`, SQLite home | `skills/`, `plugins/`, `rules/`, `agents/`, `hooks/`, `prompts/` | `config.toml`, `AGENTS.md`, `AGENTS.override.md`, `hooks.json` |
+| Claude Code | `projects/`, `file-history/`, `history.jsonl`, `plans/` | `skills/`, `plugins/`, `commands/`, `agents/`, `output-styles/`, `rules/`, `hooks/` | `settings.json`, `CLAUDE.md`, user MCP servers |
 
-Codex marks each new session with `"account_scoped":true` in the first line of its rollout file, and `/resume` then lists it only for the user who created it. For explicit Codex launches from the picker or `halte codex`, Halte rewrites that flag to `false` in `~/.codex/sessions/` and `~/.codex/archived_sessions/`, so every account resumes every session from the same history. This is not a documented Codex setting. A Codex update can change the behavior.
+- **Settings flow from the original CLI to the profile.** Halte replaces its previous settings file links with private copies. It tracks imported values by hash in `inherited-*.hashes` beside the profile's `data/` directory. Updates and removals propagate while the imported value remains unchanged. A private edit takes precedence. To inherit a setting again, remove the override from the profile.
+- **Overrides apply per top-level key** in `config.toml` and `settings.json`. A nested table such as Codex's `mcp_servers` counts as one key. Instructions and Codex's [hooks.json](https://developers.openai.com/codex/hooks/) are each tracked as a complete file. Merging settings can reformat a profile's private copy. Halte keeps Codex file authentication and excludes Claude's `apiKeyHelper` and known login and routing environment variables from imported settings.
+- **Claude user MCP servers** sync individually by name from the top-level `mcpServers` in [`~/.claude.json`](https://code.claude.com/docs/en/mcp). Halte leaves the profile's other metadata alone. Server definitions include any embedded headers or environment values. Only put credentials intended for all profiles in shared configuration.
+- **Shared directories use symlinks.** When the profile already has a directory, Halte links missing entries and keeps existing ones. Edits inside linked tools, rules and hook scripts affect the original files. A hook script still needs a hook definition in the CLI settings.
 
-Halte replaces each changed file through a temporary copy with the same permissions. A Codex process that still has the session open keeps writing to the replaced file, so its later entries are lost: close a session before you resume it from another account. Halte remembers when it last scanned in `state/codex.sessions` and reads only sessions that changed since. Sessions created outside Halte, for example by the IDE extension, are shared at a later Halte launch of Codex.
+### Codex group resume
 
-When a private entry already exists, Halte moves it beside `data/` as `isolated-<name>` before creating the link. It leaves those transcripts out of the shared history. If an application replaces a link, Halte refuses to overwrite an existing backup. Close clients and inspect both paths before retrying.
+For explicit grouped Codex launches through the picker or `halte codex`, Halte changes `"account_scoped":true` to `false` in the group's rollout metadata so group members can resume the session. This relies on undocumented Codex behavior. Isolated and shim launches skip this rewrite.
+
+Halte tracks scans in the group's `.halte-scan` file and replaces changed transcripts through temporary copies with the same permissions. A Codex process that still has a replaced file open may lose subsequent writes.
 
 ## Credentials
 
-Managed launches set `CODEX_HOME` or `CLAUDE_CONFIG_DIR` to the profile’s `data/` directory and filter provider-specific authentication and routing variables. Codex uses file credentials. Claude Code can also use macOS Keychain. Native mode inherits the original environment.
+Managed launches set `CODEX_HOME` or `CLAUDE_CONFIG_DIR` to the profile’s `data/` directory and filter provider-specific authentication and routing variables. Codex uses file credentials. Claude Code can also use macOS Keychain. Halte never uses the original login for managed launches.
 
 [Shims](cli.md#shims) select the home at launch. Switching leaves each profile’s credentials in place, including the system login.
 
 On Unix, Halte creates private directories with mode `0700` and its metadata and selection files with mode `0600`. These files are unencrypted. Keep credentials, transcripts and raw provider output out of bug reports.
 
-Halte reads a Claude login token only for the [usage request](cli.md#claude-usage) and keeps it in memory. Usage readings and rate-limit timestamps are stored in the cache. The file `state/<provider>.system` holds the email of the system login. These files contain no tokens.
+Halte reads a Claude login token only for the [usage request](cli.md#claude-usage) and keeps it in memory. Usage readings and rate-limit timestamps are stored in the cache. Cache files contain no tokens.
 
 ## Halte home
 
-Run `halte config` to see the directories in use. Both configuration and data default to `~/.halte` on macOS and Linux.
+Run `halte doctor --paths` to see the directories in use. Both configuration and data default to `~/.halte` on macOS and Linux.
 
 ```text
 ~/.halte/
@@ -41,8 +46,8 @@ Run `halte config` to see the directories in use. Both configuration and data de
 ├── accounts/<provider>/<id>/
 │   ├── account.json
 │   └── data/
-├── state/                    # selections, login metadata and locks
-├── cache/<provider>/         # <id>.json, native.json and .backoff files
+├── state/                    # selections and locks
+├── cache/<provider>/         # <id>.json and .backoff files
 └── shims/                    # codex and claude launchers
 ```
 
@@ -67,12 +72,13 @@ Halte assigns a random ID before login. Look under `accounts/<provider>/<id>/` i
 | `account.json` | Email reported by the provider |
 | `data/` | Private provider files and links to shared files |
 | `.signed-out` | Marker created after successful logout |
-| `isolated-*` | Private entries moved aside during linking |
+| `history/` | Isolated history on Unix |
+| `history-group` | Group name when grouped |
 
-Signing out keeps the directory. [Removing a profile](cli.md#sign-out-and-remove-local-data) deletes its private files and backups. The targets of shared links and external Keychain entries survive removal.
+Signing out keeps the directory. [Removing a profile](cli.md#sign-out-and-remove-local-data) deletes its private files and isolated history. Group history and external Keychain entries survive profile removal. Uninstalling Halte deletes all managed histories.
 
 ## Account selection
 
-The state file `state/<provider>` contains the selected profile ID or `--native`. A one-off `--account` selection applies only to that launch. It leaves the saved selection untouched. Close clients before moving a login since an existing process can refresh credentials in its old directory.
+The state file `state/<provider>` contains the selected profile ID. A one-off `--account` selection applies only to that launch. It leaves the saved selection untouched. Close clients before moving a login since an existing process can refresh credentials in its old directory.
 
 Halte serializes updates with a per-provider lock. It writes the new selection to a temporary file in the same directory, syncs the file and renames it into place.

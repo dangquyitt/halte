@@ -74,18 +74,25 @@ pub fn setup(out: &mut impl Write) -> io::Result<()> {
         paths.ensure_directories()?;
         unix::links(true)?;
         let profile = crate::shell::setup()?;
-        std::thread::scope(|scope| {
-            for provider in Provider::ALL {
-                let accounts = Accounts::new(&paths, provider);
-                scope.spawn(move || {
-                    if provider.executable().is_ok() && accounts.system_login().is_err() {
-                        eprintln!(
-                            "Could not check {provider} login. Open halte and press r to retry."
-                        );
-                    }
-                });
+        for provider in Provider::ALL {
+            if provider.executable().is_err() {
+                continue;
             }
-        });
+            let accounts = Accounts::new(&paths, provider);
+            if accounts.current()?.is_some() {
+                continue;
+            }
+            if !accounts.list()?.is_empty() {
+                writeln!(out, "Choose your default with halte use {provider}.")?;
+            } else if crate::prompt::setup_login(provider)? {
+                let method = halte_core::accounts::SignIn::for_environment();
+                crate::diagnostics::sign_in_link(provider, method);
+                let account = accounts.login(method)?;
+                writeln!(out, "Signed in to {provider} as {}.", account.email)?;
+            } else {
+                writeln!(out, "Sign in later with halte auth login {provider}.")?;
+            }
+        }
         writeln!(
             out,
             "Configured {}. Open a new terminal and run halte doctor.",

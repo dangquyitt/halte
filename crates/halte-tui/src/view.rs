@@ -1,4 +1,4 @@
-use crate::app::{App, Confirmation, Item, Level, Native, Quota, Section, SignInChoice, Usage};
+use crate::app::{App, Confirmation, Item, Level, Quota, Section, SignInChoice, Usage};
 use halte_core::accounts::SignIn;
 use halte_core::provider::Provider;
 use ratatui::Frame;
@@ -123,9 +123,7 @@ pub fn too_small(area: Rect, app: &App) -> bool {
         return true;
     }
     let email = match &app.confirm {
-        Some(Confirmation::SignOut(_, account) | Confirmation::SignOutNative(_, account, _)) => {
-            &account.email
-        }
+        Some(Confirmation::SignOut(_, account)) => &account.email,
         Some(Confirmation::Remove(entry)) => match &entry.item {
             Item::Active(account) | Item::Retained(account) => &account.email,
             _ => return true,
@@ -133,18 +131,16 @@ pub fn too_small(area: Rect, app: &App) -> bool {
         None => return false,
     };
     let width = usize::from(area.width.min(66) - 4);
-    let extra = match &app.confirm {
-        Some(Confirmation::SignOutNative(_, _, Some(next))) => {
-            next.email.chars().count().div_ceil(width)
-        }
-        _ => 0,
-    };
-    email.chars().count().div_ceil(width) + 5 + extra > usize::from(area.height)
+    email.chars().count().div_ceil(width) + 5 > usize::from(area.height)
 }
 
 pub fn draw(frame: &mut Frame, app: &App) {
     if too_small(frame.area(), app) {
         frame.render_widget(Paragraph::new("Resize · Esc cancel · q quit"), frame.area());
+        return;
+    }
+    if let Some(picker) = &app.history {
+        draw_history(frame, picker);
         return;
     }
     let [area] = Layout::horizontal([Constraint::Max(MAX_WIDTH)])
@@ -200,6 +196,142 @@ pub fn draw(frame: &mut Frame, app: &App) {
     if let Some(choice) = app.sign_in {
         draw_sign_in(frame, choice);
     }
+}
+
+fn draw_history(frame: &mut Frame, picker: &crate::app::HistoryPicker) {
+    let width = frame.area().width.min(56);
+    let room = usize::from(width - 4);
+    let total = picker.row_count();
+    let visible = total.min(usize::from(frame.area().height - 7));
+    let mut lines = vec![
+        Line::styled(
+            shorten(&picker.account.email, room),
+            Style::new().add_modifier(Modifier::BOLD),
+        ),
+        Line::styled("Close sessions before saving", warn()),
+        Line::styled(
+            if picker.signed_out {
+                "Choose Isolated to leave"
+            } else {
+                ""
+            },
+            dim(),
+        ),
+    ];
+    let group = picker
+        .cursor
+        .checked_sub(1)
+        .and_then(|i| picker.groups.get(i));
+    if picker.deleting
+        && let Some((name, _)) = group
+    {
+        lines.push(Line::styled("Delete group and history?", warn()));
+        for chunk in name.as_bytes().chunks(room) {
+            lines.push(Line::styled(
+                String::from_utf8_lossy(chunk).into_owned(),
+                accent(),
+            ));
+        }
+        lines.push(Line::styled("This cannot be undone", warn()));
+        lines.push(Line::raw("y delete   N/Esc cancel"));
+    } else if let Some(name) = &picker.draft {
+        lines.push(Line::raw(if group.is_some() {
+            "Rename group"
+        } else {
+            "New group name"
+        }));
+        lines.push(Line::styled(
+            format!("{}▏", &name[name.len().saturating_sub(room - 1)..]),
+            accent(),
+        ));
+        lines.push(Line::styled("a-z  0-9  -  _  ·  max 32", dim()));
+        lines.push(Line::styled(picker.notice.unwrap_or(""), warn()));
+        let hint = if group.is_some() {
+            "Space/Enter save   Esc back"
+        } else if picker.groups.iter().any(|(existing, _)| existing == name) {
+            "Space/Enter find   Esc back"
+        } else {
+            "Space/Enter create  Esc back"
+        };
+        lines.push(Line::raw(hint));
+    } else {
+        let first = picker
+            .cursor
+            .saturating_sub(visible / 2)
+            .min(total - visible);
+        for index in first..first + visible {
+            let selected = index == picker.cursor;
+            let current = index == picker.current;
+            let (label, detail) = if index == 0 {
+                ("Isolated", "Private history".to_owned())
+            } else if !picker.signed_out && index == total - 1 {
+                ("Create new group", String::new())
+            } else {
+                let (name, n) = &picker.groups[index - 1];
+                (
+                    name.as_str(),
+                    format!("{n} account{}", if *n == 1 { "" } else { "s" }),
+                )
+            };
+            let label = shorten(label, room.saturating_sub(5 + detail.len()));
+            let gap = room.saturating_sub(4 + label.chars().count() + detail.len());
+            let row = Line::from(vec![
+                Span::styled(if selected { "▸ " } else { "  " }, accent()),
+                Span::styled(
+                    if current {
+                        "● "
+                    } else if !picker.signed_out && index == total - 1 {
+                        "+ "
+                    } else {
+                        "○ "
+                    },
+                    if current { good() } else { dim() },
+                ),
+                Span::styled(label, if selected { accent() } else { Style::new() }),
+                Span::raw(" ".repeat(gap)),
+                Span::styled(detail, dim()),
+            ]);
+            lines.push(if selected {
+                row.style(Style::new().bg(SELECTED_BACKGROUND))
+            } else {
+                row
+            });
+        }
+        lines.push(if let Some(message) = picker.notice {
+            Line::styled(message, warn())
+        } else if let Some((_, n)) = group {
+            Line::styled(
+                if *n == 0 {
+                    "r rename   D delete"
+                } else {
+                    "r rename   D locked"
+                },
+                dim(),
+            )
+        } else if total > visible {
+            Line::styled(format!("{} / {total}", picker.cursor + 1), dim())
+        } else {
+            Line::default()
+        });
+        lines.push(Line::raw(if picker.signed_out {
+            "↑↓  Space/Enter leave  Esc"
+        } else {
+            "↑↓  Space/Enter pick  Esc"
+        }));
+    }
+    let [column] = Layout::horizontal([Constraint::Length(width)])
+        .flex(Flex::Center)
+        .areas(frame.area());
+    let [area] = Layout::vertical([Constraint::Length(lines.len() as u16 + 2)])
+        .flex(Flex::Center)
+        .areas(column);
+    let block = Block::bordered()
+        .border_type(BorderType::Rounded)
+        .border_style(accent())
+        .padding(Padding::horizontal(1))
+        .title(format!(" {} · History group ", picker.provider));
+    frame.render_widget(Clear, area);
+    frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
 fn sign_in_lines(choice: SignInChoice, compact: bool) -> Vec<Line<'static>> {
@@ -357,19 +489,11 @@ fn draw_cards(
     for (section, area) in sections.iter().zip(areas.iter()) {
         let is_focused = focused == Some(section.provider);
         let border = if is_focused { accent() } else { dim() };
-        let auto = if section.active.is_empty() && section.native_account().is_none() {
-            Span::raw("")
-        } else if section.auto {
-            Span::styled(" auto-switch on ", good())
-        } else {
-            Span::styled(" auto-switch off ", dim())
-        };
         let block = Block::bordered()
             .border_type(BorderType::Rounded)
             .border_style(border)
             .padding(Padding::horizontal(1))
-            .title(provider_title(section.provider))
-            .title(Line::from(auto).right_aligned());
+            .title(provider_title(section.provider));
         let inner = block.inner(*area);
         let lines = card_lines(app, section, inner.width, rows);
         let offset = if is_focused {
@@ -415,11 +539,44 @@ fn card_lines(app: &App, section: &Section, width: u16, rows: usize) -> Vec<Line
     if lines.is_empty() {
         lines.push(Line::from(Span::styled("nothing to choose here", dim())));
     }
+    let list_height = rows.max(lines.len());
     let Some(account) = &section.preview else {
+        if app.screen == crate::Screen::Home && !section.active.is_empty() {
+            lines.resize(list_height + 2, Line::raw(""));
+            lines.push(Line::styled("QUOTA", dim().add_modifier(Modifier::BOLD)));
+            lines.push(Line::styled("Sign in to view usage", dim()));
+            lines.push(Line::raw(""));
+        }
         return lines;
     };
-    lines.resize(rows.max(lines.len()), Line::raw(""));
-    lines.push(Line::raw(""));
+    lines.resize(list_height, Line::raw(""));
+    if let Some((name, n)) = section.group(account) {
+        let count = format!("{n} account{}", if n == 1 { "" } else { "s" });
+        let name = shorten(name, usize::from(width).saturating_sub(9 + count.len()));
+        lines.push(Line::from(vec![
+            Span::styled("GROUP", dim().add_modifier(Modifier::BOLD)),
+            Span::styled(format!(" · {name} · {count}"), accent()),
+        ]));
+        let auto = match (section.auto, n) {
+            (false, _) => Line::styled("Auto-switch off", dim()),
+            (true, 1) => Line::styled("Auto-switch · no alternative", warn()),
+            (true, _) if width < 35 => {
+                Line::styled(format!("Auto-switch on · {} more", n - 1), good())
+            }
+            (true, _) => Line::styled(
+                format!(
+                    "Auto-switch on · {} other account{}",
+                    n - 1,
+                    if n == 2 { "" } else { "s" }
+                ),
+                good(),
+            ),
+        };
+        lines.push(auto);
+    } else {
+        lines.push(Line::styled("History · isolated", dim()));
+        lines.push(Line::styled("Auto-switch off", dim()));
+    }
     let mut heading = vec![Span::styled("QUOTA", dim().add_modifier(Modifier::BOLD))];
     let owner = &account.email;
     let state = quota_state(section, now());
@@ -436,6 +593,8 @@ fn card_lines(app: &App, section: &Section, width: u16, rows: usize) -> Vec<Line
     }
     lines.push(Line::from(heading));
     lines.extend(quota_lines(section, width));
+    // Reserve both usage windows even while loading or showing a single limit.
+    lines.resize_with(lines.len().max(list_height + 5), Line::default);
     lines
 }
 
@@ -459,18 +618,6 @@ fn item_line(section: &Section, item: &Item, selected: bool, width: u16) -> Line
             account.email.clone(),
             if effective { good() } else { Style::new() },
         ),
-        Item::Native => (
-            if effective {
-                ("●", good())
-            } else {
-                ("○", dim())
-            },
-            match &section.native {
-                Native::Cached(email) | Native::Email(email) => email.clone(),
-                _ => unreachable!("only verified accounts appear in the picker"),
-            },
-            if effective { good() } else { Style::new() },
-        ),
         Item::Retained(account) => (("◌", dim()), account.email.clone(), dim()),
         Item::SignIn => (
             ("+", accent()),
@@ -485,12 +632,29 @@ fn item_line(section: &Section, item: &Item, selected: bool, width: u16) -> Line
     if matches!(item, Item::Retained(_)) {
         tags.push("signed out");
     }
-    if let Some(duplicate) = section.duplicate() {
-        match item {
-            Item::Native => tags.push("CLI · e"),
-            Item::Active(account) if account == duplicate => tags.push("Halte · e"),
-            _ => {}
+    let history;
+    if let Item::Active(account) | Item::Retained(account) = item {
+        let group = section.group(account);
+        let name = group.map_or("isolated", |(name, _)| {
+            if name == "isolated" {
+                "group isolated"
+            } else {
+                name
+            }
+        });
+        let room = usize::from(width).saturating_sub(16);
+        if tags.len() == 1 && effective && name.len() + 10 > room {
+            tags.clear();
         }
+        let previous = tags
+            .iter()
+            .map(|tag| tag.chars().count() + 3)
+            .sum::<usize>();
+        history = format!(
+            "[{}]",
+            shorten(name, room.saturating_sub(previous + 2).max(4))
+        );
+        tags.push(&history);
     }
     let tags = tags.join(" · ");
     let room = usize::from(width).saturating_sub(4 + 2 + tags.chars().count());
@@ -590,12 +754,6 @@ fn usage_line(usage: &Usage, reset: String, column: usize, width: u16) -> Line<'
 
 fn draw_confirmation(frame: &mut Frame, app: &App, confirm: &Confirmation) {
     let (provider, account, action, detail) = match confirm {
-        Confirmation::SignOutNative(provider, account, _) => (
-            *provider,
-            account,
-            "Sign out",
-            "Also signs out the local CLI",
-        ),
         Confirmation::SignOut(provider, account) => {
             (*provider, account, "Sign out", "Keep local profile")
         }
@@ -613,7 +771,7 @@ fn draw_confirmation(frame: &mut Frame, app: &App, confirm: &Confirmation) {
     };
     let default = app
         .section(provider)
-        .is_some_and(|s| s.effective.as_deref() == account.profile_id());
+        .is_some_and(|s| s.effective.as_deref() == Some(account.id.as_str()));
     let width = frame.area().width.min(66);
     let email_lines = |email: &str| {
         email
@@ -630,10 +788,7 @@ fn draw_confirmation(frame: &mut Frame, app: &App, confirm: &Confirmation) {
     };
     let mut lines = email_lines(&account.email);
     lines.push(Line::raw(detail));
-    if let Confirmation::SignOutNative(_, _, Some(next)) = confirm {
-        lines.push(Line::styled("Halte default after logout:", warn()));
-        lines.extend(email_lines(&next.email));
-    } else if default {
+    if default {
         lines.push(Line::styled("Default will change", warn()));
     }
     lines.push(Line::styled("y/N · Esc cancel", accent()));
@@ -686,13 +841,14 @@ fn draw_help(frame: &mut Frame, app: &App) {
             ]));
         }
     }
-    if app.screen == crate::Screen::Home && (frame.area().width < 49 || frame.area().height < 16) {
+    if app.screen == crate::Screen::Home && (frame.area().width < 49 || frame.area().height < 18) {
         lines = [
             "↑↓ j/k move   ←→ Tab switch",
             "Enter launch   Space default",
             "a add   o sign out",
             "D remove   s signed out",
-            "r refresh   e both logins",
+            "r refresh   t auto-switch",
+            "g history group",
             "? help   Esc cancel   q quit",
         ]
         .into_iter()
@@ -720,32 +876,27 @@ fn draw_help(frame: &mut Frame, app: &App) {
 
 fn footer_lines(app: &App, width: u16) -> Vec<Line<'static>> {
     let entry = app.selected();
-    let mut hints = app.screen.hints(entry.as_ref().map(|e| &e.item));
+    let item = entry.as_ref().map(|e| &e.item);
+    let mut lines = wrap_hints(app, width, item);
+    // Shorter sign-in hints must not shift the cards or change the stacked layout.
+    if app.screen == crate::Screen::Home
+        && !matches!(item, Some(Item::Active(_)))
+        && let Some(account) = app.visible().find_map(|s| s.active.first())
+    {
+        let height = wrap_hints(app, width, Some(&Item::Active(account.clone()))).len();
+        while lines.len() < height {
+            lines.insert(0, Line::default());
+        }
+    }
+    lines
+}
+
+fn wrap_hints(app: &App, width: u16, item: Option<&Item>) -> Vec<Line<'static>> {
+    let mut hints = app.screen.hints(item);
     if app.show_retained {
         hints.insert(0, ("s", "hide signed out"));
     }
-    if app.visible().any(|s| s.duplicate().is_some())
-        && !matches!(
-            app.screen,
-            crate::Screen::Remove { .. } | crate::Screen::Login
-        )
-    {
-        hints.insert(
-            0,
-            (
-                "e",
-                if app.expanded {
-                    "merge logins"
-                } else {
-                    "both logins"
-                },
-            ),
-        );
-    }
     if width < 50 {
-        if app.show_retained && app.expanded {
-            hints.retain(|(key, _)| *key != "e");
-        }
         hints.retain(|(key, _)| !matches!(*key, "↑↓" | "q"));
     }
     let line = |hints: &[(&'static str, &'static str)]| {
@@ -789,10 +940,10 @@ mod tests {
                 .collect(),
             retained: vec![],
             effective: emails.first().map(|e| e.to_string()),
+            groups: Default::default(),
             auto: false,
             quota,
             cached: None,
-            native: Native::Email("me@example.com".into()),
             preview: Some(Account {
                 id: "sample".into(),
                 email: emails.first().copied().unwrap_or("me@example.com").into(),
@@ -858,6 +1009,53 @@ mod tests {
     }
 
     #[test]
+    fn history_picker_shows_group_members_and_account_specific_switching() {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent};
+        let mut app = sample(Screen::Home);
+        let section = &mut app.sections[0];
+        section.auto = true;
+        section.preview = Some(section.active[0].clone());
+        section.groups.insert(
+            "work".into(),
+            section.active.iter().map(|a| a.id.clone()).collect(),
+        );
+        section.groups.insert("personal".into(), vec![]);
+        let text = screen_text(&app, 100, 28);
+        for label in [
+            "[work]",
+            "work · 2 accounts",
+            "Auto-switch on · 1 other account",
+            "g group",
+            "run once",
+        ] {
+            assert!(text.contains(label), "{text}");
+        }
+        app.handle_key(KeyEvent::from(KeyCode::Char('g'))).unwrap();
+        let text = screen_text(&app, 80, 20);
+        for label in [
+            "Space/Enter pick",
+            "r rename   D locked",
+            "Isolated",
+            "▸ ● work",
+            "personal",
+            "0 accounts",
+            "Create new group",
+        ] {
+            assert!(text.contains(label), "{text}");
+        }
+        app.handle_key(KeyEvent::from(KeyCode::Down)).unwrap();
+        let compact = screen_text(&app, 32, 10);
+        assert!(compact.contains("▸ + Create new group"), "{compact}");
+        app.handle_key(KeyEvent::from(KeyCode::Esc)).unwrap();
+        app.sections[0].groups.clear();
+        let text = screen_text(&app, 100, 28);
+        assert!(
+            text.contains("[isolated]") && !text.contains("Auto-switch on"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn wide_terminals_show_cards_side_by_side() {
         let text = screen_text(&sample(Screen::Home), 100, 34);
         assert!(text.contains("██╗  ██╗ █████╗"), "{text}");
@@ -869,7 +1067,7 @@ mod tests {
         assert!(text.contains("5-hour"), "{text}");
         assert!(text.contains("50%"), "{text}");
         assert!(text.contains("login token expired"), "{text}");
-        assert!(text.contains("○ me@example.com"), "{text}");
+        assert!(!text.contains("○ me@example.com"), "{text}");
         assert!(text.contains("space set default"), "{text}");
         assert!(text.contains("? more"), "{text}");
         assert!(text.contains("q quit"), "{text}");
@@ -939,6 +1137,36 @@ mod tests {
             let text = screen_text(&app, 100, 34);
             assert!(text.contains(state), "{name}\n{text}");
             assert!(text.contains("40%"), "{name}\n{text}");
+        }
+    }
+
+    #[test]
+    fn sign_in_preserves_card_bounds_without_showing_previous_usage() {
+        for (width, height) in [(100, 32), (80, 24), (60, 32), (44, 22)] {
+            let mut app = sample(Screen::Home);
+            app.sections[1].preview = None;
+            let bounds = |app: &App| {
+                screen_text(app, width, height)
+                    .lines()
+                    .enumerate()
+                    .filter(|(_, line)| line.contains(['╭', '╰']))
+                    .map(|(row, line)| (row, line.to_owned()))
+                    .collect::<Vec<_>>()
+            };
+            let before = bounds(&app);
+            assert!(!before.is_empty());
+            app.cursor = 2;
+            app.sections[0].preview = app.preview_for(&app.sections[0]);
+            assert_eq!(before, bounds(&app), "{width}x{height}");
+            let text = screen_text(&app, width, height);
+            assert!(
+                text.contains("Sign in to view usage") && !text.contains("50%"),
+                "{text}"
+            );
+            app.cursor = 0;
+            app.sections[0].preview = app.preview_for(&app.sections[0]);
+            app.sections[0].quota = Quota::Loading;
+            assert_eq!(before, bounds(&app));
         }
     }
 
@@ -1072,15 +1300,20 @@ mod tests {
 
     #[test]
     fn switching_default_keeps_emails_on_their_rows_and_moves_the_marker() {
-        let mut first = section(Provider::Codex, &["a@example.com"], Quota::Loading);
-        first.native = Native::Email("b@example.com".into());
-        first.effective = None;
+        let mut first = section(
+            Provider::Codex,
+            &["a@example.com", "b@example.com"],
+            Quota::Loading,
+        );
+        first.effective = Some(first.active[1].id.clone());
         let mut app = App::new(Screen::Home, vec![first]);
         app.cursor = 0;
         let before = screen_text(&app, 80, 24);
-        let mut next = section(Provider::Codex, &["a@example.com"], Quota::Loading);
-        next.native = Native::Email("b@example.com".into());
-        next.effective = Some(next.active[0].id.clone());
+        let next = section(
+            Provider::Codex,
+            &["a@example.com", "b@example.com"],
+            Quota::Loading,
+        );
         app.replace_sections(vec![next]);
         let after = screen_text(&app, 80, 24);
         for email in ["a@example.com", "b@example.com"] {

@@ -29,8 +29,6 @@ pub enum Launch<'a> {
     Shim,
     /// Select a managed profile by ID or email.
     Account(&'a str),
-    /// Inherit the original environment.
-    Native,
 }
 
 /// How a provider sign-in completes.
@@ -107,7 +105,7 @@ impl Accounts {
         self.store.list(ProfileState::SignedOut)
     }
 
-    /// Query the selected profile through its CLI. Native mode returns `None`.
+    /// Query the selected profile through its CLI. An absent selection returns `None`.
     ///
     /// A matching email does not establish whether a remote API will accept a token.
     ///
@@ -127,7 +125,7 @@ impl Accounts {
         Ok(Some((profile, status)))
     }
 
-    /// Read the local selection. Native mode and an absent selection return `None`.
+    /// Read the local selection. An absent selection returns `None`.
     ///
     /// # Errors
     ///
@@ -138,14 +136,13 @@ impl Accounts {
 
     /// Start the official login flow and save a new managed profile.
     ///
-    /// The first login becomes the default unless native mode was selected explicitly.
+    /// A successful login selects the new profile as default.
     ///
     /// # Errors
     ///
     /// The store is busy, authentication failed, the email already exists or saving failed.
     pub fn login(&self, method: SignIn) -> io::Result<Profile> {
-        let _lock = self.store.lock()?;
-        self.register_login(method, &[])
+        self.login_and_select(method, &[])
     }
 
     fn register_login(&self, method: SignIn, claude_options: &[OsString]) -> io::Result<Profile> {
@@ -160,15 +157,6 @@ impl Accounts {
             {
                 return Err(AccountError::Duplicate.into());
             }
-            if self
-                .provider
-                .native_email()
-                .ok()
-                .flatten()
-                .is_some_and(|native| native.eq_ignore_ascii_case(&email))
-            {
-                return Err(AccountError::SystemLogin.into());
-            }
             Ok(email)
         })
     }
@@ -178,40 +166,28 @@ impl Accounts {
     /// # Errors
     ///
     /// Authentication failed, the account already exists or storage is unavailable.
-    pub fn login_and_select(&self, method: SignIn, claude_options: &[OsString]) -> io::Result<()> {
+    pub fn login_and_select(
+        &self,
+        method: SignIn,
+        claude_options: &[OsString],
+    ) -> io::Result<Profile> {
         let _lock = self.store.lock()?;
-        let profile = self.register_login(method, claude_options)?;
+        let mut profile = self.register_login(method, claude_options)?;
         if !profile.is_default {
             self.store.select(&profile.id)?;
+            profile.is_default = true;
         }
-        Ok(())
+        Ok(profile)
     }
 
-    /// Save a managed default locally or verify a system email before selecting it.
+    /// Save a managed default locally.
     ///
     /// # Errors
     ///
     /// The profile is unavailable, ambiguous or the selection cannot be saved.
     pub fn select(&self, selector: &str) -> io::Result<()> {
         let _lock = self.store.lock()?;
-        let profile = match self.resolve(selector) {
-            Err(e)
-                if e.get_ref().and_then(|e| e.downcast_ref::<AccountError>())
-                    == Some(&AccountError::Unknown)
-                    && crate::profile::valid_email(selector) =>
-            {
-                if self
-                    .system_login()
-                    .ok()
-                    .flatten()
-                    .is_some_and(|email| email.eq_ignore_ascii_case(selector))
-                {
-                    return self.store.select_native();
-                }
-                return Err(e);
-            }
-            result => result?,
-        };
+        let profile = self.resolve(selector)?;
         self.store.data_dir(&profile)?;
         self.store.select(&profile.id)
     }
@@ -233,16 +209,6 @@ impl Accounts {
         Ok(profile)
     }
 
-    /// Use the original provider environment for future launches.
-    ///
-    /// # Errors
-    ///
-    /// The selection is locked or cannot be written.
-    pub fn select_native(&self) -> io::Result<()> {
-        let _lock = self.store.lock()?;
-        self.store.select_native()
-    }
-
     /// Run the provider with its saved selection or a one-off override.
     /// On Unix, success replaces this process with the provider via `exec`.
     /// Automatic switching can save a new default for default and shim launches.
@@ -259,18 +225,15 @@ impl Accounts {
             return self.provider.launch(None, args);
         }
         let data = match target {
-            Launch::Default | Launch::Shim => self.launch_data(args)?,
-            Launch::Native => None,
+            Launch::Default | Launch::Shim => {
+                self.launch_data(args, !matches!(target, Launch::Shim))?
+            }
             Launch::Account(selector) => {
                 let profile = self.resolve(selector)?;
-                Some(self.prepare_profile(&profile, false)?)
+                self.prepare_profile(&profile, false, true)?
             }
         };
-        #[cfg(unix)]
-        if self.provider == Provider::Codex && !matches!(target, Launch::Shim) {
-            self.share_codex_sessions();
-        }
-        self.provider.launch(data.as_deref(), args)
+        self.provider.launch(Some(&data), args)
     }
 
     /// Permanently delete a local profile, including its settings and history.
@@ -323,48 +286,9 @@ impl Accounts {
             None => self.current()?.ok_or(AccountError::NoSelection)?,
         };
         let data = self.store.data_dir(&profile)?;
-        self.provider.logout(Some(&data))?;
+        self.provider.logout(&data)?;
         self.store.mark_signed_out(&profile)?;
         self.replace_default(profile.is_default)
-    }
-
-    /// Sign out the original CLI only if it still reports the confirmed email.
-    /// Recheck the proposed Halte default under the lock.
-    ///
-    /// # Errors
-    ///
-    /// The identity changed, logout failed or the selection could not be updated.
-    pub fn logout_native(&self, expected: &str, confirmed: Option<(&str, &str)>) -> io::Result<()> {
-        let _lock = self.store.lock()?;
-        let candidate = self
-            .list()?
-            .into_iter()
-            .filter(|p| !p.email.eq_ignore_ascii_case(expected))
-            .min_by_key(|p| !p.is_default);
-        if candidate
-            .as_ref()
-            .map(|p| (p.id.as_str(), p.email.as_str()))
-            != confirmed
-        {
-            return Err(io::Error::other(
-                "replacement changed, refresh the account list",
-            ));
-        }
-        if !self
-            .provider
-            .native_email()?
-            .is_some_and(|email| email.eq_ignore_ascii_case(expected))
-        {
-            return Err(io::Error::other(
-                "login changed, refresh accounts before signing out",
-            ));
-        }
-        self.provider.logout(None)?;
-        self.remember_system_login(None)?;
-        if let Some(profile) = candidate {
-            self.store.select(&profile.id)?;
-        }
-        Ok(())
     }
 
     fn replace_default(&self, was_default: bool) -> io::Result<Option<Profile>> {
@@ -400,14 +324,12 @@ mod tests {
         };
         paths.ensure_directories()?;
         let accounts = Accounts::new(&paths, Provider::Codex);
-        accounts.select_native()?;
         assert!(accounts.replace_default(true)?.is_none());
         let b = accounts.store.create(|_| Ok("b@example.com".into()))?;
         assert!(b.is_default);
         let a = accounts.store.create(|_| Ok("a@example.com".into()))?;
         assert!(accounts.replace_default(false)?.is_none());
         assert_eq!(accounts.current()?.unwrap().id, b.id);
-        accounts.select_native()?;
         assert_eq!(accounts.replace_default(true)?.unwrap().id, a.id);
         assert_eq!(accounts.current()?.unwrap().id, a.id);
         std::fs::remove_dir_all(root)

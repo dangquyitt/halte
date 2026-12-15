@@ -15,8 +15,6 @@ struct Metadata {
     email: String,
 }
 
-pub(super) const NATIVE: &str = "--native";
-
 pub(super) struct Store {
     directory: PathBuf,
     active: PathBuf,
@@ -28,6 +26,10 @@ impl Store {
             directory: paths.accounts().join(provider.as_str()),
             active: paths.active().join(provider.as_str()),
         }
+    }
+
+    pub fn groups(&self) -> PathBuf {
+        self.directory.join("groups")
     }
 
     pub fn lock(&self) -> io::Result<fs::File> {
@@ -55,9 +57,6 @@ impl Store {
         let Some(id) = selected_id(&self.active)? else {
             return Ok(None);
         };
-        if id == NATIVE {
-            return Ok(None);
-        }
         let profile = read_profile(&self.directory, id, true, ProfileState::Active)?;
         if profile.is_none() {
             return Err(AccountError::Unavailable.into());
@@ -67,10 +66,6 @@ impl Store {
 
     pub fn select(&self, id: &str) -> io::Result<()> {
         storage::save(&self.active, id)
-    }
-
-    pub fn select_native(&self) -> io::Result<()> {
-        self.select(NATIVE)
     }
 
     pub fn clear_selection(&self) -> io::Result<()> {
@@ -112,7 +107,7 @@ impl Store {
         };
         let info = Metadata { email };
         storage::save(&root.join("account.json"), &serde_json::to_string(&info)?)?;
-        let is_default = !self.active.try_exists()?;
+        let is_default = selected_id(&self.active)?.is_none();
         if is_default {
             self.select(&id)?;
         }
@@ -126,6 +121,8 @@ impl Store {
 
 fn selected_id(active_file: &Path) -> io::Result<Option<String>> {
     match fs::read_to_string(active_file) {
+        // A selection saved by older versions must never launch the system login.
+        Ok(id) if id.trim() == "--native" => Ok(None),
         Ok(id) => Ok(Some(id.trim().to_owned())),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
