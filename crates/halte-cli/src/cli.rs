@@ -155,6 +155,19 @@ pub enum Command {
         #[arg(long)]
         record: bool,
     },
+    /// Show tokens used today and their estimated API cost
+    #[command(
+        after_help = "Examples:\n  halte usage\n  halte usage claude --json\n  halte usage --all"
+    )]
+    Usage {
+        provider: Option<Provider>,
+        /// Count every transcript still on this computer
+        #[arg(long)]
+        all: bool,
+        /// Print a JSON array with exact token counts
+        #[arg(long)]
+        json: bool,
+    },
     /// Check quota before launching and select a verified alternative if exhausted
     #[command(after_help = "Examples:\n  halte auto\n  halte auto codex on")]
     Auto {

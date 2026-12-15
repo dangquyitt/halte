@@ -28,6 +28,10 @@ impl Store {
         }
     }
 
+    pub fn root(&self) -> &Path {
+        &self.directory
+    }
+
     pub fn groups(&self) -> PathBuf {
         self.directory.join("groups")
     }

@@ -4,6 +4,7 @@ mod auth;
 mod doctor;
 mod group;
 mod quota;
+mod usage;
 
 use crate::cli::{Cli, Command, Mode};
 use crate::look::{Look, Tone};
@@ -11,6 +12,7 @@ use clap::CommandFactory;
 use halte_core::accounts::{Accounts, Launch, SignIn};
 use halte_core::paths::AppPaths;
 use halte_core::provider::Provider;
+use halte_core::usage::Period;
 use std::ffi::OsString;
 use std::io::{self, Write};
 
@@ -110,6 +112,14 @@ pub fn execute(command: Command, account: Option<&str>, out: &mut impl Write) ->
             json,
             record,
         } => quota::execute(provider, json, record, look, out),
+        Command::Usage {
+            provider,
+            all,
+            json,
+        } => {
+            let period = if all { Period::All } else { Period::Today };
+            usage::execute(provider, period, json, look, out)
+        }
         Command::Auth(command) => auth::execute(command, &AppPaths::discover()?, look, out),
     }
 }

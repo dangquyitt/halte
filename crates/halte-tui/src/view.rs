@@ -1,6 +1,7 @@
-use crate::app::{App, Confirmation, Item, Level, Quota, Section, SignInChoice, Usage};
+use crate::app::{App, Confirmation, Item, Level, Quota, Section, SignInChoice, Today, Usage};
 use halte_core::accounts::SignIn;
 use halte_core::provider::Provider;
+use halte_core::usage::{compact, dollars};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Flex, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -494,6 +495,10 @@ fn draw_cards(
             .border_style(border)
             .padding(Padding::horizontal(1))
             .title(provider_title(section.provider));
+        let block = match today_title(app, section.provider, area.width) {
+            Some(title) => block.title_bottom(title.right_aligned()),
+            None => block,
+        };
         let inner = block.inner(*area);
         let lines = card_lines(app, section, inner.width, rows);
         let offset = if is_focused {
@@ -523,6 +528,20 @@ fn provider_title(provider: Provider) -> Line<'static> {
         Span::styled(name, Style::new().add_modifier(Modifier::BOLD)),
         Span::raw(" "),
     ])
+}
+
+fn today_title(app: &App, provider: Provider, width: u16) -> Option<Line<'static>> {
+    let (_, today) = app.today.iter().find(|(p, _)| *p == provider)?;
+    let Today::Used { tokens, cost } = today else {
+        return Some(Line::styled(" Today · unavailable ", dim()));
+    };
+    let unit = if width < 40 { "" } else { " tokens" };
+    Some(Line::from(vec![
+        Span::styled(" Today · ", dim()),
+        Span::raw(format!("{}{unit}", compact(*tokens))),
+        Span::styled(" · ", dim()),
+        Span::styled(format!("~{} ", dollars(*cost)), good()),
+    ]))
 }
 
 fn list_rows(app: &App, section: &Section) -> usize {
@@ -1325,5 +1344,26 @@ mod tests {
         assert!(before.contains("● b@example.com"), "{before}");
         assert!(after.contains("▸ ● a@example.com"), "{after}");
         assert!(after.contains("○ b@example.com"), "{after}");
+    }
+
+    #[test]
+    fn cards_show_what_each_provider_used_today() {
+        let mut app = sample(Screen::Home);
+        assert!(!screen_text(&app, 120, 40).contains("Today"));
+        app.today = vec![
+            (
+                Provider::Codex,
+                Today::Used {
+                    tokens: 13_837_511,
+                    cost: 1_008.14,
+                },
+            ),
+            (Provider::Claude, Today::Unavailable),
+        ];
+        let wide = screen_text(&app, 120, 40);
+        assert!(wide.contains("Today · 13.8M tokens · ~$1,008.14"), "{wide}");
+        assert!(wide.contains("Today · unavailable"), "{wide}");
+        let narrow = screen_text(&app, 34, 40);
+        assert!(narrow.contains("Today · 13.8M · ~$1,008.14"), "{narrow}");
     }
 }

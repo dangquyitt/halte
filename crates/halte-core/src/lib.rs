@@ -27,6 +27,7 @@ mod history;
 mod inherit;
 pub mod overview;
 pub mod paths;
+mod pricing;
 mod profile;
 pub mod provider;
 pub mod quota;
@@ -35,5 +36,6 @@ mod settings;
 mod shared;
 mod storage;
 mod store;
+pub mod usage;
 
 pub use accounts::{Profile, list_profiles};

@@ -153,6 +153,18 @@ halte auth remove codex PROFILE_ID --signed-out
 
 Without `--signed-out`, removal searches active profiles only. The command asks for confirmation and defaults to cancellation. A script must explicitly pass `--yes`. Removing the selected profile uses the same fallback order as logout.
 
+## Tokens and cost
+
+`halte usage [provider] [--all] [--json]` shows the tokens used since local midnight and what they would cost at standard API list prices. Use `--all` to total every transcript still on this computer. The command covers the original CLI, every managed profile and every history group, without splitting them by account. No usage data leaves the computer.
+
+- **Tokens** include input, cache reads, cache writes and output. Repeated transcript lines count once.
+- **Cost is an estimate.** A subscription does not bill these amounts. Halte downloads the public [LiteLLM price list](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json) once a day and saves the Claude and GPT prices in `cache/prices.json`. If the download fails, it keeps the saved prices and tries again after an hour. Built-in prices cover the first offline run and models missing from LiteLLM. Models without a known price count toward tokens and are named below the total.
+- **`--all` only sees transcripts still on disk.** Claude Code deletes old transcripts after its `cleanupPeriodDays` setting, and removing a profile deletes its isolated history.
+
+In the interactive screen, the bottom edge of each provider card shows the same total for today. It updates every minute and on **r**. The `~` marks an estimate, and models without a known price are left out of it.
+
+Piped output is tab-separated provider, tokens and USD.
+
 ## Quota and automatic switching
 
 `halte quota [provider] [--json]` reports usage for the selected managed profile. Reset times are Unix seconds. Codex reads limits through its app server. The interactive screen shows the last reading immediately and refreshes it in the background.
@@ -215,6 +227,6 @@ Completion scripts are also available for Bash, Fish, Elvish and PowerShell.
 
 With no command, Halte shows help when stdin or stderr is outside a terminal. Supply required arguments in scripts and use `--yes` only for intentional deletion. Menus and errors go to stderr. Set `NO_COLOR=1` to disable colors.
 
-Use `--json` on `auth list`, `auth status`, `current`, `doctor` and `quota` for structured output. Piped `auth list` writes tab-separated provider, email and default flag, optional ID via `--ids`, then group name or `Isolated`. JSON represents isolated membership as `"group": null`. Piped live `auth status` writes provider, stored email (or `-`) and status.
+Use `--json` on `auth list`, `auth status`, `current`, `doctor`, `quota` and `usage` for structured output. Piped `auth list` writes tab-separated provider, email and default flag, optional ID via `--ids`, then group name or `Isolated`. JSON represents isolated membership as `"group": null`. Piped live `auth status` writes provider, stored email (or `-`) and status.
 
 Halte returns 0 on success, 1 on runtime failure and 2 for invalid arguments. Launched providers return their own exit status.

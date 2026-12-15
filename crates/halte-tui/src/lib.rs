@@ -4,11 +4,12 @@ mod view;
 
 pub use app::{Account, Outcome, Screen};
 
-use app::{App, Effect, Level, Quota, Section, Usage};
+use app::{App, Effect, Level, Quota, Section, Today, Usage};
 use halte_core::accounts::{Accounts, ProfileState};
 use halte_core::overview::{Overview, overview};
 use halte_core::paths::AppPaths;
 use halte_core::provider::Provider;
+use halte_core::usage::{Period, Prices};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::cursor::{Hide, Show};
@@ -107,6 +108,7 @@ fn sections(paths: &AppPaths, snapshots: &[Overview]) -> io::Result<Vec<Section>
 
 const DEBOUNCE: Duration = Duration::from_millis(400);
 const COOLDOWN: Duration = Duration::from_secs(5);
+const TODAY_INTERVAL: Duration = Duration::from_secs(60);
 
 struct Request {
     provider: Provider,
@@ -221,6 +223,29 @@ fn fetch_quota(provider: Provider, account: Account, sender: &Sender<Report>) {
     });
 }
 
+fn fetch_today(sender: &Sender<Vec<(Provider, Today)>>) {
+    let sender = sender.clone();
+    std::thread::spawn(move || {
+        let Ok(paths) = AppPaths::discover() else {
+            return;
+        };
+        let prices = Prices::load(&paths);
+        let today = Provider::ALL
+            .into_iter()
+            .map(|provider| {
+                let today = Accounts::new(&paths, provider)
+                    .recorded_usage(Period::Today, &prices)
+                    .map_or(Today::Unavailable, |usage| Today::Used {
+                        tokens: usage.tokens,
+                        cost: usage.cost,
+                    });
+                (provider, today)
+            })
+            .collect();
+        let _ = sender.send(today);
+    });
+}
+
 fn refresh(app: &mut App, paths: &AppPaths, previews: &mut Previews) -> io::Result<()> {
     let snapshots = overview(paths)?;
     let updated = sections(paths, &snapshots)?;
@@ -239,7 +264,18 @@ fn event_loop(
 ) -> io::Result<Option<Outcome>> {
     let mut previews = Previews::default();
     let mut last_refresh = None::<Instant>;
+    let (today_sender, today_receiver) = channel();
+    let mut last_today = None::<Instant>;
     loop {
+        if app.screen == Screen::Home
+            && last_today.is_none_or(|started| started.elapsed() >= TODAY_INTERVAL)
+        {
+            last_today = Some(Instant::now());
+            fetch_today(&today_sender);
+        }
+        if let Some(today) = today_receiver.try_iter().last() {
+            app.today = today;
+        }
         for Report(provider, account, quota) in receiver.try_iter() {
             previews.complete(app, provider, account, quota);
         }
@@ -338,6 +374,7 @@ fn event_loop(
                 } else {
                     last_refresh = Some(Instant::now());
                     refresh(app, paths, &mut previews)?;
+                    last_today = None;
 
                     app.message = Some((Level::Info, "accounts refreshed".into()));
                 }
