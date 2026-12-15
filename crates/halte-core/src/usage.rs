@@ -2,10 +2,11 @@
 
 use crate::accounts::Accounts;
 pub use crate::pricing::Prices;
-use crate::pricing::Tokens;
+use crate::pricing::{Speed, Tokens};
 use crate::provider::Provider;
 use serde::Deserialize;
-use std::collections::{BTreeSet, HashMap};
+use serde_json::Value;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -67,7 +68,7 @@ impl Usage {
             return;
         }
         self.tokens += tokens;
-        match prices.cost(&request.model, request.tokens, request.fast) {
+        match prices.cost(&request.model, request.tokens, request.speed) {
             Some(cost) => self.cost += cost,
             None => {
                 self.unpriced_tokens += tokens;
@@ -80,7 +81,7 @@ impl Usage {
 struct Request {
     model: String,
     tokens: Tokens,
-    fast: bool,
+    speed: Speed,
 }
 
 #[derive(Deserialize)]
@@ -131,7 +132,10 @@ impl From<ClaudeMessage> for Request {
                 cache_write_long: long,
                 output: usage.output_tokens.unwrap_or(0),
             },
-            fast: usage.speed.as_deref() == Some("fast"),
+            speed: match usage.speed.as_deref() {
+                Some("fast") => Speed::Fast,
+                _ => Speed::Standard,
+            },
         }
     }
 }
@@ -139,6 +143,8 @@ impl From<ClaudeMessage> for Request {
 #[derive(Deserialize)]
 struct CodexLine {
     timestamp: Option<String>,
+    #[serde(rename = "type")]
+    kind: String,
     payload: CodexPayload,
 }
 
@@ -146,6 +152,10 @@ struct CodexLine {
 struct CodexPayload {
     model: Option<String>,
     info: Option<CodexInfo>,
+    thread_settings: Option<HashMap<String, Value>>,
+    response_id: Option<String>,
+    usage: Option<CodexUsage>,
+    compaction_response_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -312,42 +322,145 @@ fn claude_usage(files: &BTreeSet<PathBuf>, since: &Since, prices: &Prices) -> io
     Ok(usage)
 }
 
-// Codex repeats an event when only its rate limits change. Forks start with the
-// total of their parent, so each request counts through its own usage.
+const CODEX_LINES: [&str; 5] = [
+    "\"type\":\"turn_context\"",
+    "\"type\":\"token_count\"",
+    "\"type\":\"thread_settings_applied\"",
+    "\"type\":\"token_usage_record\"",
+    "\"type\":\"compacted\"",
+];
+
+const AUTO_REVIEW: &str = "codex-auto-review";
+const AUTO_REVIEW_ON_LUNA: &str = "2026-07-30";
+
+// The log names only an alias for automatic reviews. OpenAI announced the move
+// from GPT-5.4 to GPT-5.6 Luna for that day.
+fn billed_model(model: &str, timestamp: Option<&str>) -> String {
+    match timestamp {
+        _ if model != AUTO_REVIEW => model,
+        Some(time) if time < AUTO_REVIEW_ON_LUNA => "gpt-5.4",
+        _ => "gpt-5.6-luna",
+    }
+    .to_owned()
+}
+
+fn codex_speed(tier: &Value) -> Speed {
+    match tier.as_str() {
+        Some("priority" | "fast") => Speed::Fast,
+        Some("ultrafast") => Speed::Ultrafast,
+        Some("flex") => Speed::Flex,
+        _ => Speed::Standard,
+    }
+}
+
+struct Recorded {
+    usage: CodexUsage,
+    request: Request,
+    included: bool,
+}
+
+#[derive(Default)]
+struct Rollout {
+    model: Option<String>,
+    speed: Speed,
+    total: Option<CodexUsage>,
+    last_record: Option<String>,
+    records: HashMap<String, Recorded>,
+    compactions: Vec<String>,
+}
+
+impl Rollout {
+    fn request(&self, timestamp: Option<&str>, usage: &CodexUsage) -> Request {
+        Request {
+            model: billed_model(self.model.as_deref().unwrap_or("unknown"), timestamp),
+            tokens: Tokens::from(usage),
+            speed: self.speed,
+        }
+    }
+
+    // Codex repeats an event when only its rate limits change. Forks start with
+    // the total of their parent, so each request counts through its own usage.
+    fn read(&mut self, line: CodexLine, since: &Since) -> Option<Request> {
+        let CodexLine {
+            timestamp,
+            kind,
+            payload,
+        } = line;
+        let timestamp = timestamp.as_deref();
+        match kind.as_str() {
+            "turn_context" => self.model = payload.model.or(self.model.take()),
+            "token_usage_record" => {
+                let (id, usage) = payload.response_id.zip(payload.usage)?;
+                if since.includes(timestamp) {
+                    let request = self.request(timestamp, &usage);
+                    let recorded = Recorded {
+                        usage,
+                        request,
+                        included: false,
+                    };
+                    self.records.insert(id.clone(), recorded);
+                }
+                self.last_record = Some(id);
+            }
+            "compacted" => self.compactions.extend(payload.compaction_response_id),
+            _ => {
+                if let Some(tier) = payload
+                    .thread_settings
+                    .as_ref()
+                    .and_then(|settings| settings.get("service_tier"))
+                {
+                    self.speed = codex_speed(tier);
+                }
+                let info = payload.info?;
+                if self.total.as_ref() == Some(&info.total_token_usage) {
+                    return None;
+                }
+                if let Some(recorded) = self
+                    .last_record
+                    .as_ref()
+                    .and_then(|id| self.records.get_mut(id))
+                {
+                    recorded.included |= recorded.usage == info.last_token_usage;
+                }
+                self.total = Some(info.total_token_usage);
+                return since
+                    .includes(timestamp)
+                    .then(|| self.request(timestamp, &info.last_token_usage));
+            }
+        }
+        None
+    }
+
+    // Remote compactions appear only in their own record, never in a token count.
+    fn separate_compactions(mut self) -> impl Iterator<Item = (String, Request)> {
+        self.compactions.into_iter().filter_map(move |id| {
+            let recorded = self.records.remove(&id)?;
+            (!recorded.included).then_some((id, recorded.request))
+        })
+    }
+}
+
 fn codex_usage(files: &BTreeSet<PathBuf>, since: &Since, prices: &Prices) -> io::Result<Usage> {
     let mut usage = Usage::default();
+    let mut compactions = HashSet::new();
     for file in files {
-        let mut model = None;
-        let mut previous = None;
+        let mut rollout = Rollout::default();
         for_each_line(file, |line| {
-            let context = line.contains("\"type\":\"turn_context\"");
-            if !context && !line.contains("\"type\":\"token_count\"") {
+            if !CODEX_LINES.iter().any(|kind| line.contains(kind)) {
                 return;
             }
-            let Ok(CodexLine { timestamp, payload }) = serde_json::from_str(line) else {
-                return;
-            };
-            if context {
-                model = payload.model.or(model.take());
+            if let Some(request) = serde_json::from_str(line)
+                .ok()
+                .and_then(|line| rollout.read(line, since))
+            {
+                usage.add(&request, prices);
             }
-            let Some(info) = payload.info else {
-                return;
-            };
-            if previous.as_ref() == Some(&info.total_token_usage) {
-                return;
-            }
-            if since.includes(timestamp.as_deref()) {
-                usage.add(
-                    &Request {
-                        model: model.clone().unwrap_or_else(|| "unknown".to_owned()),
-                        tokens: Tokens::from(&info.last_token_usage),
-                        fast: false,
-                    },
-                    prices,
-                );
-            }
-            previous = Some(info.total_token_usage);
         })?;
+        for (id, request) in rollout.separate_compactions() {
+            if compactions.insert(id) {
+                usage.add(&request, prices);
+            }
+        }
     }
     Ok(usage)
 }
@@ -498,6 +611,87 @@ mod tests {
         ];
         for (value, expected) in costs {
             assert_eq!(dollars(value), expected);
+        }
+    }
+
+    fn tier(value: &str) -> String {
+        format!(
+            r#"{{"type":"event_msg","payload":{{"type":"thread_settings_applied","thread_settings":{{{value}}}}}}}"#
+        )
+    }
+
+    #[test]
+    fn codex_prices_the_speed_in_effect() {
+        let fast = tier(r#""service_tier":"priority""#);
+        let cases = [
+            ("standard", vec![], 0.0021),
+            ("fast", vec![fast.clone()], 0.0042),
+            (
+                "unrelated setting",
+                vec![fast.clone(), tier(r#""model":"x""#)],
+                0.0042,
+            ),
+            (
+                "back to default",
+                vec![fast.clone(), tier(r#""service_tier":"default""#)],
+                0.0021,
+            ),
+            (
+                "cleared",
+                vec![fast, tier(r#""service_tier":null"#)],
+                0.0021,
+            ),
+        ];
+        for (name, settings, expected) in cases {
+            let mut lines = vec![context("gpt-6.2-sol")];
+            lines.extend(settings);
+            lines.push(count(1_000, 1_000));
+            let (root, files) = sample("speed", &[&lines]);
+            let usage = codex_usage(&files, &Since(None), &built_in_prices()).unwrap();
+            assert!(
+                (usage.cost - expected).abs() < 1e-9,
+                "{name}: {}",
+                usage.cost
+            );
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn codex_adds_only_compactions_missing_from_token_counts() {
+        let record = |id: &str, input: u64| {
+            format!(
+                r#"{{"type":"token_usage_record","payload":{{"response_id":"{id}","usage":{{"input_tokens":{input},"output_tokens":10}}}}}}"#
+            )
+        };
+        let compacted = |id: &str| {
+            format!(r#"{{"type":"compacted","payload":{{"compaction_response_id":"{id}"}}}}"#)
+        };
+        let remote = [record("remote", 500), compacted("remote")];
+        let local = [record("local", 700), count(1_700, 700), compacted("local")];
+        let mut first = vec![
+            context("gpt-6.2-sol"),
+            record("turn", 1_000),
+            count(1_000, 1_000),
+        ];
+        first.extend(local);
+        first.extend(remote.clone());
+        let (root, files) = sample("compaction", &[&first, &remote]);
+        let usage = codex_usage(&files, &Since(None), &built_in_prices()).unwrap();
+        assert_eq!(usage.tokens, 1_010 + 710 + 510);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn automatic_reviews_use_the_model_of_their_day() {
+        let cases = [
+            ("gpt-6.2-sol", Some("2026-12-15T00:00:00Z"), "gpt-6.2-sol"),
+            (AUTO_REVIEW, Some("2026-07-29T23:59:59Z"), "gpt-5.4"),
+            (AUTO_REVIEW, Some("2026-07-30T00:00:00Z"), "gpt-5.6-luna"),
+            (AUTO_REVIEW, None, "gpt-5.6-luna"),
+        ];
+        for (model, timestamp, expected) in cases {
+            assert_eq!(billed_model(model, timestamp), expected, "{timestamp:?}");
         }
     }
 }

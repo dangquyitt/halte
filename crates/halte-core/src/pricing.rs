@@ -23,6 +23,7 @@ const MODELS: [&str; 3] = ["claude-", "gpt-", "codex-"];
 const SHORT_CACHE_WRITE: f64 = 1.25;
 const LONG_CACHE_WRITE: f64 = 2.0;
 const FAST_MODE: f64 = 2.0;
+const FLEX_MODE: f64 = 0.5;
 const MILLION: f64 = 1_000_000.0;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -85,6 +86,17 @@ struct Price {
     rates: Rates,
     long: Option<LongPrompt>,
     fast: f64,
+    ultrafast: f64,
+    flex: f64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Speed {
+    #[default]
+    Standard,
+    Fast,
+    Ultrafast,
+    Flex,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -155,7 +167,7 @@ impl Prices {
     }
 
     /// Price a single request, or return None for a model without a known price.
-    pub(crate) fn cost(&self, model: &str, tokens: Tokens, fast: bool) -> Option<f64> {
+    pub(crate) fn cost(&self, model: &str, tokens: Tokens, speed: Speed) -> Option<f64> {
         let price = self
             .models
             .get(model)
@@ -164,7 +176,12 @@ impl Prices {
             .long
             .filter(|long| tokens.prompt() > long.above)
             .map_or(price.rates, |long| long.rates);
-        let factor = if fast { price.fast } else { 1.0 };
+        let factor = match speed {
+            Speed::Standard => 1.0,
+            Speed::Fast => price.fast,
+            Speed::Ultrafast => price.ultrafast,
+            Speed::Flex => price.flex,
+        };
         Some(rates.cost(tokens) * factor)
     }
 }
@@ -231,10 +248,18 @@ fn price(entry: &Value) -> Option<Price> {
             },
         })
     });
+    let speed = |tier: &str| rate(&format!("input_cost_per_token_{tier}")).map(|rate| rate / input);
     let fast = entry["provider_specific_entry"]["fast"]
         .as_f64()
+        .or_else(|| speed("priority"))
         .unwrap_or(FAST_MODE);
-    Some(Price { rates, long, fast })
+    Some(Price {
+        rates,
+        long,
+        fast,
+        ultrafast: speed("ultrafast").unwrap_or(fast),
+        flex: speed("flex").unwrap_or(FLEX_MODE),
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -311,8 +336,14 @@ fn built_in() -> HashMap<String, Price> {
                 above: long.above,
                 rates: rates.scaled(long.prompt, long.output),
             });
-            let fast = FAST_MODE;
-            (name.to_owned(), Price { rates, long, fast })
+            let price = Price {
+                rates,
+                long,
+                fast: FAST_MODE,
+                ultrafast: FAST_MODE,
+                flex: FLEX_MODE,
+            };
+            (name.to_owned(), price)
         })
         .collect()
 }
@@ -352,37 +383,55 @@ mod tests {
                 "every token kind",
                 "claude-opus-5-5",
                 each,
-                false,
+                Speed::Standard,
                 Some(0.372),
             ),
-            ("fast mode", "claude-opus-5-5", each, true, Some(0.744)),
+            (
+                "fast mode",
+                "claude-opus-5-5",
+                each,
+                Speed::Fast,
+                Some(0.744),
+            ),
             (
                 "dated model",
                 "claude-haiku-4-5-20251001",
                 each,
-                false,
+                Speed::Standard,
                 Some(0.0935),
             ),
             (
                 "flat long prompt",
                 "claude-opus-5-5",
                 long,
-                false,
+                Speed::Standard,
                 Some(0.26),
             ),
             (
                 "long haiku prompt",
                 "claude-haiku-5-5",
                 long,
-                false,
+                Speed::Standard,
                 Some(0.04),
             ),
-            ("long gpt prompt", "gpt-6.2-sol", long, false, Some(0.21)),
-            ("unknown model", "codex-auto-review", each, false, None),
+            (
+                "long gpt prompt",
+                "gpt-6.2-sol",
+                long,
+                Speed::Standard,
+                Some(0.21),
+            ),
+            (
+                "unknown model",
+                "codex-auto-review",
+                each,
+                Speed::Standard,
+                None,
+            ),
         ];
         let prices = built_in_prices();
-        for (name, model, tokens, fast, expected) in cases {
-            let actual = prices.cost(model, tokens, fast);
+        for (name, model, tokens, speed, expected) in cases {
+            let actual = prices.cost(model, tokens, speed);
             assert_eq!(actual.is_some(), expected.is_some(), "{name}");
             let difference = actual.unwrap_or(0.0) - expected.unwrap_or(0.0);
             assert!(difference.abs() < 1e-9, "{name}: {actual:?}");
@@ -395,6 +444,8 @@ mod tests {
             "input_cost_per_token": 1e-6,
             "cache_read_input_token_cost": 1e-7,
             "output_cost_per_token": 1e-5,
+            "input_cost_per_token_priority": 2.5e-6,
+            "input_cost_per_token_ultrafast": 6e-6,
             "input_cost_per_token_above_200k_tokens": 2e-6,
             "input_cost_per_token_above_200k_tokens_batches": 9e-6,
             "output_cost_per_token_above_200k_tokens": 3e-5
@@ -424,14 +475,17 @@ mod tests {
             ..Tokens::default()
         };
         let cases = [
-            ("new model", "gpt-new", input, false, 0.1),
-            ("long prompt", "gpt-new", long, false, 0.36),
-            ("overridden", "claude-opus-5-5", input, false, 0.3),
-            ("fast factor", "claude-opus-5-5", input, true, 1.8),
-            ("built in only", "gpt-6.2-sol", input, false, 0.2),
+            ("new model", "gpt-new", input, Speed::Standard, 0.1),
+            ("long prompt", "gpt-new", long, Speed::Standard, 0.36),
+            ("overridden", "claude-opus-5-5", input, Speed::Standard, 0.3),
+            ("fast factor", "claude-opus-5-5", input, Speed::Fast, 1.8),
+            ("priority", "gpt-new", input, Speed::Fast, 0.25),
+            ("ultrafast", "gpt-new", input, Speed::Ultrafast, 0.6),
+            ("flex", "gpt-new", input, Speed::Flex, 0.05),
+            ("built in only", "gpt-6.2-sol", input, Speed::Standard, 0.2),
         ];
-        for (name, model, tokens, fast, expected) in cases {
-            let actual = prices.cost(model, tokens, fast).unwrap();
+        for (name, model, tokens, speed, expected) in cases {
+            let actual = prices.cost(model, tokens, speed).unwrap();
             assert!((actual - expected).abs() < 1e-9, "{name}: {actual}");
         }
         for body in ["not json", "{}", "[]"] {
@@ -461,7 +515,7 @@ mod tests {
             cache_write_short: 300_000,
             ..Tokens::default()
         };
-        let cost = Prices::with(saved.models).cost("gpt-new", long, false);
+        let cost = Prices::with(saved.models).cost("gpt-new", long, Speed::Standard);
         assert!((cost.unwrap() - 0.75).abs() < 1e-9, "{cost:?}");
     }
 }
