@@ -3,12 +3,16 @@ use crate::look::{Look, Tone};
 use halte_core::accounts::Accounts;
 use halte_core::paths::AppPaths;
 use halte_core::provider::Provider;
-use halte_core::usage::{Period, Prices, Usage, compact, dollars};
+use halte_core::usage::table::{Layout, Order, Part, Row, Table, groups};
+use halte_core::usage::{Grouping, Period, Prices, Usage, compact};
 use serde_json::json;
 use std::io::{self, Write};
 
+const DEFAULT_WIDTH: u16 = 120;
+
 pub(super) fn execute(
     filter: Option<Provider>,
+    grouping: Grouping,
     period: Period,
     json: bool,
     look: Look,
@@ -16,28 +20,57 @@ pub(super) fn execute(
 ) -> io::Result<()> {
     let paths = AppPaths::discover()?;
     let prices = Prices::load(&paths);
-    let mut rows = Vec::new();
+    let mut usages = Vec::new();
     for provider in providers(filter) {
-        rows.push((
+        usages.push((
             provider,
             Accounts::new(&paths, provider).recorded_usage(period, &prices)?,
         ));
     }
     if json {
-        return write_json(&rows, out);
+        return write_json(&usages, grouping, out);
     }
+    let groups = groups(
+        usages.iter().map(|(provider, usage)| (*provider, usage)),
+        grouping,
+    );
     if look.pretty {
         let source = if prices.from_litellm() {
             "LiteLLM"
         } else {
             "built-in"
         };
-        return write_table(&rows, period, source, look, out);
+        if !groups.is_empty() {
+            let width = crossterm::terminal::size().map_or(DEFAULT_WIDTH, |(width, _)| width);
+            let layout = Layout::fitting(&[&groups], width.into());
+            let table = Table::new(&groups, Order::OldestFirst, &layout);
+            write_table(&table, look, out)?;
+        }
+        return write_note(&usages, period, source, look, out);
     }
-    for (provider, usage) in &rows {
-        writeln!(out, "{provider}\t{}\t{:.2}", usage.tokens, usage.cost)?;
+    for (date, rows) in &groups {
+        for Row {
+            provider,
+            model,
+            detail,
+        } in rows
+        {
+            writeln!(
+                out,
+                "{provider}\t{date}\t{model}\t{}\t{}\t{}\t{}\t{}\t{}",
+                detail.input,
+                detail.output,
+                detail.cache_write,
+                detail.cache_read,
+                detail.tokens(),
+                detail
+                    .cost
+                    .map(|cost| format!("{cost:.2}"))
+                    .unwrap_or_default()
+            )?;
+        }
     }
-    if let Some(note) = unpriced(&rows) {
+    if let Some(note) = unpriced(&usages) {
         let look = Look::stderr();
         writeln!(
             io::stderr().lock(),
@@ -48,60 +81,78 @@ pub(super) fn execute(
     Ok(())
 }
 
-fn write_json(rows: &[(Provider, Usage)], out: &mut impl Write) -> io::Result<()> {
-    let records: Vec<_> = rows
+fn write_json(
+    usages: &[(Provider, Usage)],
+    grouping: Grouping,
+    out: &mut impl Write,
+) -> io::Result<()> {
+    let records: Vec<_> = usages
         .iter()
         .map(|(provider, usage)| {
+            let details: Vec<_> = usage
+                .grouped(grouping)
+                .into_iter()
+                .map(|((date, model), detail)| {
+                    json!({
+                        "date": date,
+                        "model": model,
+                        "input_tokens": detail.input,
+                        "output_tokens": detail.output,
+                        "cache_write_tokens": detail.cache_write,
+                        "cache_read_tokens": detail.cache_read,
+                        "tokens": detail.tokens(),
+                        "cost_usd": detail.cost,
+                    })
+                })
+                .collect();
             json!({
                 "provider": provider.as_str(),
                 "tokens": usage.tokens,
                 "cost_usd": usage.cost,
                 "unpriced_tokens": usage.unpriced_tokens,
                 "unpriced_models": usage.unpriced_models,
+                "details": details,
             })
         })
         .collect();
     writeln!(out, "{}", serde_json::to_string(&records)?)
 }
 
-fn write_table(
-    rows: &[(Provider, Usage)],
+fn write_table(table: &Table, look: Look, out: &mut impl Write) -> io::Result<()> {
+    let body = table.body(0, table.body_len());
+    for line in table.head.iter().chain(&body).chain(&table.foot) {
+        for (part, text) in line {
+            let tone = match part {
+                Part::Border => Tone::Dim,
+                Part::Heading => Tone::Accent,
+                Part::Sum => Tone::Strong,
+                Part::SumCost => Tone::Good,
+                Part::Cell => {
+                    write!(out, "{text}")?;
+                    continue;
+                }
+            };
+            write!(out, "{}", look.paint(text, tone))?;
+        }
+        writeln!(out)?;
+    }
+    Ok(())
+}
+
+fn write_note(
+    usages: &[(Provider, Usage)],
     period: Period,
     source: &str,
     look: Look,
     out: &mut impl Write,
 ) -> io::Result<()> {
-    let mut lines: Vec<_> = rows
-        .iter()
-        .map(|(provider, usage)| (provider.as_str(), usage.tokens, usage.cost))
-        .collect();
-    if rows.len() > 1 {
-        let tokens = rows.iter().map(|(_, usage)| usage.tokens).sum();
-        let cost = rows.iter().map(|(_, usage)| usage.cost).sum();
-        lines.push(("total", tokens, cost));
-    }
-    let lines: Vec<_> = lines
-        .into_iter()
-        .map(|(name, tokens, cost)| (name, compact(tokens), dollars(cost)))
-        .collect();
-    let width = |text: fn(&(&str, String, String)) -> usize| lines.iter().map(text).max();
-    let tokens_width = width(|line| line.1.len()).unwrap_or(0);
-    let cost_width = width(|line| line.2.len()).unwrap_or(0);
-    for (name, tokens, cost) in &lines {
-        writeln!(
-            out,
-            "{}  {} tokens  {}",
-            look.padded(name, 6, Tone::Accent),
-            look.paint(&format!("{tokens:>tokens_width$}"), Tone::Strong),
-            look.paint(&format!("{cost:>cost_width$}"), Tone::Good)
-        )?;
-    }
-    let range = match period {
-        Period::Today => "Today",
-        Period::All => "All transcripts on this computer",
+    let range = period.label();
+    let mut note = if usages.iter().all(|(_, usage)| usage.tokens == 0) {
+        format!("{range}. No usage recorded.")
+    } else {
+        format!("{range}. Cost is estimated at {source} API prices.")
     };
-    let mut note = format!("{range}. Cost is estimated at {source} API prices.");
-    if let Some(unpriced) = unpriced(rows) {
+    if let Some(unpriced) = unpriced(usages) {
         note = format!("{note}\n{unpriced}");
     }
     for line in note.lines() {
@@ -110,9 +161,9 @@ fn write_table(
     Ok(())
 }
 
-fn unpriced(rows: &[(Provider, Usage)]) -> Option<String> {
-    let tokens: u64 = rows.iter().map(|(_, usage)| usage.unpriced_tokens).sum();
-    let models: Vec<_> = rows
+fn unpriced(usages: &[(Provider, Usage)]) -> Option<String> {
+    let tokens: u64 = usages.iter().map(|(_, usage)| usage.unpriced_tokens).sum();
+    let models: Vec<_> = usages
         .iter()
         .flat_map(|(_, usage)| &usage.unpriced_models)
         .map(String::as_str)
@@ -130,42 +181,35 @@ fn unpriced(rows: &[(Provider, Usage)]) -> Option<String> {
 mod tests {
     use super::*;
 
+    const LOOK: Look = Look {
+        pretty: true,
+        color: false,
+    };
+
     #[test]
-    fn table_adds_a_total_and_names_unpriced_models() {
-        let rows = [
+    fn note_names_the_range_and_unpriced_models() {
+        let cases = [
             (
-                Provider::Codex,
-                Usage {
-                    tokens: 2_000_000,
-                    cost: 5.0,
-                    unpriced_tokens: 500_000,
-                    unpriced_models: ["future-model".to_owned()].into(),
-                },
+                vec![(
+                    Provider::Codex,
+                    Usage {
+                        tokens: 2_000_000,
+                        unpriced_tokens: 1_000_000,
+                        unpriced_models: ["future-model".to_owned()].into(),
+                        ..Usage::default()
+                    },
+                )],
+                "Today. Cost is estimated at LiteLLM API prices.\nCost excludes 1.0M tokens without a known price: future-model\n",
             ),
             (
-                Provider::Claude,
-                Usage {
-                    tokens: 10_000_000,
-                    cost: 1_200.0,
-                    ..Usage::default()
-                },
+                vec![(Provider::Codex, Usage::default())],
+                "Today. No usage recorded.\n",
             ),
         ];
-        let look = Look {
-            pretty: true,
-            color: false,
-        };
-        let mut out = Vec::new();
-        write_table(&rows, Period::Today, "LiteLLM", look, &mut out).unwrap();
-        assert_eq!(
-            String::from_utf8(out).unwrap(),
-            concat!(
-                "codex    2.0M tokens      $5.00\n",
-                "claude  10.0M tokens  $1,200.00\n",
-                "total   12.0M tokens  $1,205.00\n",
-                "Today. Cost is estimated at LiteLLM API prices.\n",
-                "Cost excludes 500.0K tokens without a known price: future-model\n",
-            )
-        );
+        for (usages, expected) in cases {
+            let mut out = Vec::new();
+            write_note(&usages, Period::Today, "LiteLLM", LOOK, &mut out).unwrap();
+            assert_eq!(String::from_utf8(out).unwrap(), expected);
+        }
     }
 }

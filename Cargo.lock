@@ -686,6 +686,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "clap_complete",
+ "crossterm",
  "halte-core",
  "halte-tui",
  "serde_json",

@@ -50,6 +50,9 @@ fn invalid_help_and_missing_arguments_use_stderr() {
     for args in [
         &["help", "unknown"][..],
         &["use", "--global", "codex"],
+        &["usage", "--week", "--month"],
+        &["usage", "--today", "--month"],
+        &["usage", "weekly", "--today", "--week"],
         &["use"],
         &["use", "codex"],
         &["use", "--native"],

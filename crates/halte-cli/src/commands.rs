@@ -6,13 +6,13 @@ mod group;
 mod quota;
 mod usage;
 
-use crate::cli::{Cli, Command, Mode};
+use crate::cli::{Cli, Command, Mode, UsageReport};
 use crate::look::{Look, Tone};
 use clap::CommandFactory;
 use halte_core::accounts::{Accounts, Launch, SignIn};
 use halte_core::paths::AppPaths;
 use halte_core::provider::Provider;
-use halte_core::usage::Period;
+use halte_core::usage::{Grouping, Period};
 use std::ffi::OsString;
 use std::io::{self, Write};
 
@@ -112,13 +112,20 @@ pub fn execute(command: Command, account: Option<&str>, out: &mut impl Write) ->
             json,
             record,
         } => quota::execute(provider, json, record, look, out),
-        Command::Usage {
-            provider,
-            all,
-            json,
-        } => {
-            let period = if all { Period::All } else { Period::Today };
-            usage::execute(provider, period, json, look, out)
+        Command::Usage { report, options } => {
+            let (grouping, options) = match report {
+                None => (Grouping::Daily, options),
+                Some(UsageReport::Daily(options)) => (Grouping::Daily, options),
+                Some(UsageReport::Weekly(options)) => (Grouping::Weekly, options),
+                Some(UsageReport::Monthly(options)) => (Grouping::Monthly, options),
+            };
+            let period = match (options.today, options.week, options.month) {
+                (true, _, _) => Period::Today,
+                (_, true, _) => Period::Week,
+                (_, _, true) => Period::Month,
+                _ => Period::All,
+            };
+            usage::execute(options.provider, grouping, period, options.json, look, out)
         }
         Command::Auth(command) => auth::execute(command, &AppPaths::discover()?, look, out),
     }

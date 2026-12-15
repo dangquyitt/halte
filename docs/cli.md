@@ -86,6 +86,7 @@ Run `halte` in a terminal. The cursor (`▸`) and saved default (`●`) can poin
 | D or Delete | Remove a saved Halte profile (asks y/N) |
 | s | Show or hide signed-out profiles |
 | t | Toggle auto-switch for the highlighted provider. Only accounts in the same group can switch |
+| u | Open the usage table by day, week or month |
 | g | Manage history groups. **Space** or **Enter** selects, **r** renames and **D** deletes an empty group |
 | r | Refresh accounts and usage. Repeated requests are limited to once every five seconds and provider cache and backoff rules still apply |
 | ? | Show all keys |
@@ -155,15 +156,27 @@ Without `--signed-out`, removal searches active profiles only. The command asks 
 
 ## Tokens and cost
 
-`halte usage [provider] [--all] [--json]` shows the tokens used since local midnight and what they would cost at standard API list prices. Use `--all` to total every transcript still on this computer. The command covers the original CLI, every managed profile and every history group, without splitting them by account. No usage data leaves the computer.
+`halte usage` shows a table of the tokens used each day and what they would cost at standard API list prices. Each date lists its models, with a subtotal when there are several.
+
+| Command | Rows |
+| --- | --- |
+| `halte usage` or `halte usage daily` | One group per day |
+| `halte usage weekly` | One group per week, named after its Monday |
+| `halte usage monthly` | One group per month |
+
+Add a provider to show only that one. Reports cover every transcript still on this computer. Use `--today`, `--week` or `--month` to count only from midnight, Monday or the first of the month, for example `halte usage daily --week`. Dates follow the computer’s time zone.
+
+Usage includes the original CLI, every managed profile and every history group, without splitting them by account. No usage data leaves the computer.
 
 - **Tokens** include input, cache reads, cache writes and output. Repeated transcript lines count once.
-- **Cost is an estimate.** A subscription does not bill these amounts. Halte downloads the public [LiteLLM price list](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json) once a day and saves the Claude and GPT prices in `cache/prices.json`. If the download fails, it keeps the saved prices and tries again after an hour. Built-in prices cover the first offline run and models missing from LiteLLM. Codex fast, ultrafast and flex turns use their own rates. `codex-auto-review` does not reveal its model, so Halte prices it as GPT-5.6 Luna, or GPT-5.4 before 2026-07-30. Models without a known price count toward tokens and are named below the total.
-- **`--all` only sees transcripts still on disk.** Claude Code deletes old transcripts after its `cleanupPeriodDays` setting, and removing a profile deletes its isolated history.
+- **Cost is an estimate.** A subscription does not bill these amounts. Halte downloads the public [LiteLLM price list](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json) once a day and saves the Claude and GPT prices in `cache/prices.json`. If the download fails, it keeps the saved prices and tries again after an hour. Built-in prices cover the first offline run and models missing from LiteLLM. Codex fast, ultrafast and flex turns use their own rates. `codex-auto-review` does not reveal its model, so Halte prices it as GPT-5.6 Luna, or GPT-5.4 before 2026-07-30. Models without a known price count toward tokens and are named below the table.
+- **Only transcripts still on disk count.** Claude Code deletes old transcripts after its `cleanupPeriodDays` setting, and removing a profile deletes its isolated history.
 
-In the interactive screen, the bottom edge of each provider card shows the same total for today. It updates every minute and on **r**. The `~` marks an estimate, and models without a known price are left out of it.
+Narrow terminals show short counts such as `13.8M` and then leave out columns. `--json` always has exact counts, with the rows under `details`. Piped output is tab-separated provider, date, model, input, output, cache write, cache read, total tokens and USD. USD is empty for a model without a known price.
 
-Piped output is tab-separated provider, tokens and USD.
+In the interactive screen, the bottom edge of each provider card shows the total for today. It updates every minute and on **r**. The `~` marks an estimate, and models without a known price are left out of it.
+
+Press **u** to open the full table, with the latest date first. **tab** switches between days, weeks and months, and **←→** between providers. Scroll with **↑↓**, **PgUp**, **PgDn**, **Home** and **End** while the column names and the total stay in place. The table keeps its size in every view. **esc** returns to the accounts.
 
 ## Quota and automatic switching
 

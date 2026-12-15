@@ -1,37 +1,66 @@
 //! Total the tokens recorded in local transcripts and estimate their API cost.
 
+pub mod table;
+
 use crate::accounts::Accounts;
 pub use crate::pricing::Prices;
 use crate::pricing::{Speed, Tokens};
 use crate::provider::Provider;
+use jiff::ToSpan;
+use jiff::tz::TimeZone;
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-/// Time range of the requests to total.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Time range of the requests to total, in the local time zone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Period {
-    /// Since midnight in the local time zone.
+    /// Since midnight.
     Today,
+    /// Since Monday at midnight.
+    Week,
+    /// Since midnight on the first day of the month.
+    Month,
     /// Every transcript still on disk.
     All,
+}
+
+impl Period {
+    /// Short name for display.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Today => "Today",
+            Self::Week => "This week",
+            Self::Month => "This month",
+            Self::All => "All transcripts on this computer",
+        }
+    }
+
+    fn start(self, now: &jiff::Zoned) -> Result<Option<jiff::Timestamp>, jiff::Error> {
+        let today = now.date();
+        let first = match self {
+            Self::Today => today,
+            Self::Week => monday(today)?,
+            Self::Month => today.first_of_month(),
+            Self::All => return Ok(None),
+        };
+        let midnight = first.to_zoned(now.time_zone().clone())?;
+        Ok(Some(midnight.timestamp()))
+    }
 }
 
 struct Since(Option<jiff::Timestamp>);
 
 impl Since {
     fn period(period: Period) -> io::Result<Self> {
-        match period {
-            Period::All => Ok(Self(None)),
-            Period::Today => jiff::Zoned::now()
-                .start_of_day()
-                .map(|midnight| Self(Some(midnight.timestamp())))
-                .map_err(io::Error::other),
-        }
+        period
+            .start(&jiff::Zoned::now())
+            .map(Self)
+            .map_err(io::Error::other)
     }
 
     fn includes(&self, timestamp: Option<&str>) -> bool {
@@ -59,17 +88,105 @@ pub struct Usage {
     pub unpriced_tokens: u64,
     /// Models without a known price.
     pub unpriced_models: BTreeSet<String>,
+    /// The same usage split by local date (`YYYY-MM-DD`) and model.
+    ///
+    /// Requests without a readable time use the date `unknown`.
+    pub details: BTreeMap<(String, String), Detail>,
+}
+
+/// Calendar unit that groups [`Usage::details`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grouping {
+    /// One group per day, named `YYYY-MM-DD`.
+    Daily,
+    /// One group per week, named after its Monday.
+    Weekly,
+    /// One group per month, named `YYYY-MM`.
+    Monthly,
+}
+
+impl Grouping {
+    fn name(self, day: &str) -> String {
+        let Ok(date) = day.parse::<jiff::civil::Date>() else {
+            return day.to_owned();
+        };
+        match self {
+            Self::Daily => day.to_owned(),
+            Self::Weekly => monday(date).map_or_else(|_| day.to_owned(), |date| date.to_string()),
+            Self::Monthly => date.strftime("%Y-%m").to_string(),
+        }
+    }
+}
+
+fn monday(date: jiff::civil::Date) -> Result<jiff::civil::Date, jiff::Error> {
+    date.checked_sub(i64::from(date.weekday().to_monday_zero_offset()).days())
+}
+
+/// Usage of one model in one day, week or month.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Detail {
+    /// Input tokens outside the cache.
+    pub input: u64,
+    /// Output tokens.
+    pub output: u64,
+    /// Tokens written to the cache.
+    pub cache_write: u64,
+    /// Tokens read from the cache.
+    pub cache_read: u64,
+    /// Cost at standard API list prices, or `None` without a known price.
+    pub cost: Option<f64>,
+}
+
+impl Detail {
+    /// Input, cache and output tokens.
+    pub fn tokens(&self) -> u64 {
+        self.input + self.output + self.cache_write + self.cache_read
+    }
+
+    /// Add the usage of another row. An unknown cost adds nothing.
+    pub fn add(&mut self, other: &Self) {
+        self.input += other.input;
+        self.output += other.output;
+        self.cache_write += other.cache_write;
+        self.cache_read += other.cache_read;
+        if let Some(cost) = other.cost {
+            *self.cost.get_or_insert(0.0) += cost;
+        }
+    }
 }
 
 impl Usage {
+    /// Combine [`details`](Self::details) by day, week or month, then by model.
+    pub fn grouped(&self, grouping: Grouping) -> BTreeMap<(String, String), Detail> {
+        let mut groups = BTreeMap::<_, Detail>::new();
+        for ((day, model), detail) in &self.details {
+            groups
+                .entry((grouping.name(day), model.clone()))
+                .or_default()
+                .add(detail);
+        }
+        groups
+    }
+
     fn add(&mut self, request: &Request, prices: &Prices) {
         let tokens = request.tokens.total();
         if tokens == 0 {
             return;
         }
         self.tokens += tokens;
+        let detail = self
+            .details
+            .entry((request.day.clone(), request.model.clone()))
+            .or_default();
+        detail.input += request.tokens.input;
+        detail.output += request.tokens.output;
+        detail.cache_write += request.tokens.cache_write_short + request.tokens.cache_write_long;
+        detail.cache_read += request.tokens.cache_read;
         match prices.cost(&request.model, request.tokens, request.speed) {
-            Some(cost) => self.cost += cost,
+            Some(cost) => {
+                self.cost += cost;
+                *detail.cost.get_or_insert(0.0) += cost;
+            }
             None => {
                 self.unpriced_tokens += tokens;
                 self.unpriced_models.insert(request.model.clone());
@@ -78,7 +195,17 @@ impl Usage {
     }
 }
 
+fn local_day(timestamp: Option<&str>, zone: TimeZone) -> String {
+    timestamp
+        .and_then(|text| text.parse::<jiff::Timestamp>().ok())
+        .map_or_else(
+            || "unknown".to_owned(),
+            |time| time.to_zoned(zone).date().to_string(),
+        )
+}
+
 struct Request {
+    day: String,
     model: String,
     tokens: Tokens,
     speed: Speed,
@@ -114,8 +241,8 @@ struct ClaudeCacheWrites {
     ephemeral_1h_input_tokens: Option<u64>,
 }
 
-impl From<ClaudeMessage> for Request {
-    fn from(message: ClaudeMessage) -> Self {
+impl Request {
+    fn claude(timestamp: Option<&str>, message: ClaudeMessage) -> Self {
         let usage = message.usage;
         let written = usage.cache_creation_input_tokens.unwrap_or(0);
         let long = usage
@@ -124,6 +251,7 @@ impl From<ClaudeMessage> for Request {
             .unwrap_or(0)
             .min(written);
         Self {
+            day: local_day(timestamp, TimeZone::system()),
             model: message.model,
             tokens: Tokens {
                 input: usage.input_tokens.unwrap_or(0),
@@ -238,6 +366,15 @@ pub fn compact(tokens: u64) -> String {
 pub fn dollars(cost: f64) -> String {
     let text = format!("{cost:.2}");
     let (whole, cents) = text.split_once('.').unwrap_or((&text, "00"));
+    format!("${}.{cents}", thousands(whole))
+}
+
+/// Format a token count with thousands separators.
+pub fn exact(tokens: u64) -> String {
+    thousands(&tokens.to_string())
+}
+
+fn thousands(whole: &str) -> String {
     let mut grouped = String::new();
     for (index, digit) in whole.chars().enumerate() {
         if index > 0 && (whole.len() - index).is_multiple_of(3) {
@@ -245,7 +382,7 @@ pub fn dollars(cost: f64) -> String {
         }
         grouped.push(digit);
     }
-    format!("${grouped}.{cents}")
+    grouped
 }
 
 fn transcripts(
@@ -302,7 +439,7 @@ fn claude_usage(files: &BTreeSet<PathBuf>, since: &Since, prices: &Prices) -> io
                 return;
             }
             let id = line.message.id.take();
-            let request = Request::from(line.message);
+            let request = Request::claude(line.timestamp.as_deref(), line.message);
             let Some(id) = id else {
                 usage.add(&request, prices);
                 return;
@@ -372,6 +509,7 @@ struct Rollout {
 impl Rollout {
     fn request(&self, timestamp: Option<&str>, usage: &CodexUsage) -> Request {
         Request {
+            day: local_day(timestamp, TimeZone::system()),
             model: billed_model(self.model.as_deref().unwrap_or("unknown"), timestamp),
             tokens: Tokens::from(usage),
             speed: self.speed,
@@ -553,6 +691,155 @@ mod tests {
         assert_eq!(usage.unpriced_tokens, 2_010);
         assert!((usage.cost - 0.0032).abs() < 1e-9, "{}", usage.cost);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn details_split_usage_by_day_and_model() {
+        let at = |day: &str, line: String| {
+            line.replacen('{', &format!(r#"{{"timestamp":"{day}T12:00:00Z","#), 1)
+        };
+        let (root, files) = sample(
+            "details",
+            &[&[
+                at("2026-12-10", claude("a", "claude-opus-5-5", 200)),
+                at("2026-12-10", claude("b", "claude-opus-5-5", 100)),
+                at("2026-12-10", claude("c", "future-model", 10)),
+                at("2026-12-13", claude("d", "claude-opus-5-5", 200)),
+            ]],
+        );
+        let usage = claude_usage(&files, &Since(None), &built_in_prices()).unwrap();
+        assert_eq!(usage.details.len(), 3);
+        let first = usage.details.first_key_value().unwrap();
+        assert_eq!(first.0.1, "claude-opus-5-5");
+        assert_eq!(
+            first.1,
+            &Detail {
+                input: 200,
+                output: 300,
+                cache_write: 100,
+                cache_read: 2_000,
+                cost: first.1.cost,
+            }
+        );
+        let tokens: u64 = usage.details.values().map(Detail::tokens).sum();
+        assert_eq!(tokens, usage.tokens);
+        let cost: f64 = usage
+            .details
+            .values()
+            .filter_map(|detail| detail.cost)
+            .sum();
+        assert!((cost - usage.cost).abs() < 1e-9, "{cost}");
+        let unpriced = usage
+            .details
+            .iter()
+            .find(|(key, _)| key.1 == "future-model");
+        assert_eq!(unpriced.unwrap().1.cost, None);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn grouping_combines_days_by_calendar_unit() {
+        let cases = [
+            (
+                Grouping::Daily,
+                vec!["2026-11-30", "2026-12-06", "2026-12-07", "unknown"],
+            ),
+            (
+                Grouping::Weekly,
+                vec!["2026-11-30", "2026-12-07", "unknown"],
+            ),
+            (Grouping::Monthly, vec!["2026-11", "2026-12", "unknown"]),
+        ];
+        let days = ["2026-11-30", "2026-12-06", "2026-12-07", "unknown"];
+        let row = Detail {
+            input: 10,
+            cost: Some(1.0),
+            ..Detail::default()
+        };
+        let usage = Usage {
+            details: days
+                .map(|day| ((day.to_owned(), "m".to_owned()), row.clone()))
+                .into(),
+            ..Usage::default()
+        };
+        for (grouping, expected) in cases {
+            let groups = usage.grouped(grouping);
+            let names: Vec<_> = groups.keys().map(|key| key.0.as_str()).collect();
+            assert_eq!(names, expected, "{grouping:?}");
+            let tokens: u64 = groups.values().map(Detail::tokens).sum();
+            assert_eq!(tokens, 40, "{grouping:?}");
+            let cost: f64 = groups.values().filter_map(|detail| detail.cost).sum();
+            assert_eq!(cost, 4.0, "{grouping:?}");
+        }
+    }
+
+    #[test]
+    fn days_follow_the_local_time_zone() {
+        let cases = [
+            (Some("2026-12-14T16:59:59Z"), "2026-12-14"),
+            (Some("2026-12-14T17:00:00Z"), "2026-12-15"),
+            (Some("yesterday"), "unknown"),
+            (None, "unknown"),
+        ];
+        for (timestamp, expected) in cases {
+            let vietnam = jiff::tz::offset(7).to_time_zone();
+            assert_eq!(local_day(timestamp, vietnam), expected, "{timestamp:?}");
+        }
+    }
+
+    #[test]
+    fn periods_start_at_local_midnight() {
+        let vietnam = jiff::tz::offset(7).to_time_zone();
+        let cases = [
+            (
+                "late evening in UTC",
+                Period::Today,
+                "2026-12-14T18:00:00Z",
+                "2026-12-14T17:00:00Z",
+            ),
+            (
+                "tuesday",
+                Period::Week,
+                "2026-12-15T10:00:00Z",
+                "2026-12-13T17:00:00Z",
+            ),
+            (
+                "monday",
+                Period::Week,
+                "2026-12-13T17:00:00Z",
+                "2026-12-13T17:00:00Z",
+            ),
+            (
+                "sunday",
+                Period::Week,
+                "2026-12-13T16:59:59Z",
+                "2026-12-06T17:00:00Z",
+            ),
+            (
+                "across a year",
+                Period::Week,
+                "2027-01-01T05:00:00Z",
+                "2026-12-27T17:00:00Z",
+            ),
+            (
+                "mid month",
+                Period::Month,
+                "2026-12-15T10:00:00Z",
+                "2026-11-30T17:00:00Z",
+            ),
+            (
+                "first day",
+                Period::Month,
+                "2026-11-30T17:00:00Z",
+                "2026-11-30T17:00:00Z",
+            ),
+        ];
+        for (name, period, now, expected) in cases {
+            let now = now.parse::<jiff::Timestamp>().unwrap();
+            let start = period.start(&now.to_zoned(vietnam.clone())).unwrap();
+            assert_eq!(start, Some(expected.parse().unwrap()), "{name}");
+        }
+        assert_eq!(Period::All.start(&jiff::Zoned::now()).unwrap(), None);
     }
 
     #[test]

@@ -1,10 +1,11 @@
 //! Full-screen terminal interface for choosing and managing accounts.
 mod app;
+mod spending;
 mod view;
 
 pub use app::{Account, Outcome, Screen};
 
-use app::{App, Effect, Level, Quota, Section, Today, Usage};
+use app::{App, Effect, Level, Quota, Recorded, Section, Usage};
 use halte_core::accounts::{Accounts, ProfileState};
 use halte_core::overview::{Overview, overview};
 use halte_core::paths::AppPaths;
@@ -18,6 +19,7 @@ use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
 };
+use std::collections::HashMap;
 use std::io;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
@@ -108,7 +110,7 @@ fn sections(paths: &AppPaths, snapshots: &[Overview]) -> io::Result<Vec<Section>
 
 const DEBOUNCE: Duration = Duration::from_millis(400);
 const COOLDOWN: Duration = Duration::from_secs(5);
-const TODAY_INTERVAL: Duration = Duration::from_secs(60);
+const RECORDED_INTERVAL: Duration = Duration::from_secs(60);
 
 struct Request {
     provider: Provider,
@@ -223,26 +225,21 @@ fn fetch_quota(provider: Provider, account: Account, sender: &Sender<Report>) {
     });
 }
 
-fn fetch_today(sender: &Sender<Vec<(Provider, Today)>>) {
+fn fetch_recorded(period: Period, sender: &Sender<(Period, Recorded)>) {
     let sender = sender.clone();
     std::thread::spawn(move || {
         let Ok(paths) = AppPaths::discover() else {
             return;
         };
         let prices = Prices::load(&paths);
-        let today = Provider::ALL
+        let recorded = Provider::ALL
             .into_iter()
             .map(|provider| {
-                let today = Accounts::new(&paths, provider)
-                    .recorded_usage(Period::Today, &prices)
-                    .map_or(Today::Unavailable, |usage| Today::Used {
-                        tokens: usage.tokens,
-                        cost: usage.cost,
-                    });
-                (provider, today)
+                let usage = Accounts::new(&paths, provider).recorded_usage(period, &prices);
+                (provider, usage.ok())
             })
             .collect();
-        let _ = sender.send(today);
+        let _ = sender.send((period, recorded));
     });
 }
 
@@ -264,18 +261,23 @@ fn event_loop(
 ) -> io::Result<Option<Outcome>> {
     let mut previews = Previews::default();
     let mut last_refresh = None::<Instant>;
-    let (today_sender, today_receiver) = channel();
-    let mut last_today = None::<Instant>;
+    let (recorded_sender, recorded_receiver) = channel();
+    let mut last_recorded = HashMap::<Period, Instant>::new();
     loop {
-        if app.screen == Screen::Home
-            && last_today.is_none_or(|started| started.elapsed() >= TODAY_INTERVAL)
-        {
-            last_today = Some(Instant::now());
-            fetch_today(&today_sender);
+        let periods = [
+            (Period::Today, app.screen == Screen::Home),
+            (Period::All, app.spending.is_some()),
+        ];
+        for (period, shown) in periods {
+            let recent = last_recorded
+                .get(&period)
+                .is_some_and(|started| started.elapsed() < RECORDED_INTERVAL);
+            if shown && !recent {
+                last_recorded.insert(period, Instant::now());
+                fetch_recorded(period, &recorded_sender);
+            }
         }
-        if let Some(today) = today_receiver.try_iter().last() {
-            app.today = today;
-        }
+        app.recorded.extend(recorded_receiver.try_iter());
         for Report(provider, account, quota) in receiver.try_iter() {
             previews.complete(app, provider, account, quota);
         }
@@ -374,9 +376,9 @@ fn event_loop(
                 } else {
                     last_refresh = Some(Instant::now());
                     refresh(app, paths, &mut previews)?;
-                    last_today = None;
+                    last_recorded.clear();
 
-                    app.message = Some((Level::Info, "accounts refreshed".into()));
+                    app.message = Some((Level::Info, "accounts and usage refreshed".into()));
                 }
                 continue;
             }

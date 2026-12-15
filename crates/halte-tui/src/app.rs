@@ -1,6 +1,9 @@
+use crate::spending::{Action, Spending};
 use halte_core::accounts::SignIn;
 use halte_core::provider::Provider;
+use halte_core::usage::Period;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
@@ -61,7 +64,7 @@ impl Screen {
         if matches!(item, Item::Active(_)) {
             hints.extend([("g", "group"), ("t", "auto")]);
         }
-        hints.extend([("?", "more"), ("q", "quit")]);
+        hints.extend([("u", "usage"), ("?", "more"), ("q", "quit")]);
         hints
     }
 
@@ -109,6 +112,7 @@ impl Screen {
                     ("s", "show / hide signed-out profiles"),
                     ("g", "manage history groups"),
                     ("t", "toggle provider auto-switch"),
+                    ("u", "usage by day, week or month"),
                     ("r", "refresh accounts and quota"),
                     ("D  delete", "remove profile (asks y/N)"),
                 ],
@@ -156,12 +160,6 @@ pub struct Usage {
     pub label: String,
     pub used: f64,
     pub reset: Option<u64>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Today {
-    Used { tokens: u64, cost: f64 },
-    Unavailable,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -402,10 +400,14 @@ impl HistoryPicker {
     }
 }
 
+pub type Recorded = Vec<(Provider, Option<halte_core::usage::Usage>)>;
+
 pub struct App {
     pub screen: Screen,
     pub sections: Vec<Section>,
-    pub today: Vec<(Provider, Today)>,
+    /// Usage by period, or `None` for a provider whose transcripts cannot be read.
+    pub recorded: HashMap<Period, Recorded>,
+    pub spending: Option<Spending>,
     pub cursor: usize,
     pub show_retained: bool,
     // Remember rows by identity since background updates can move them.
@@ -423,7 +425,8 @@ impl App {
         let mut app = App {
             screen,
             sections,
-            today: Vec::new(),
+            recorded: HashMap::new(),
+            spending: None,
             cursor: 0,
             show_retained: false,
             remembered: Vec::new(),
@@ -672,6 +675,16 @@ impl App {
             };
         }
         self.message = None;
+        if let Some(spending) = &mut self.spending {
+            return match spending.key(code) {
+                Action::Stay => Effect::Stay,
+                Action::Refresh => Effect::Refresh,
+                Action::Close => {
+                    self.spending = None;
+                    Effect::Stay
+                }
+            };
+        }
         match code {
             KeyCode::Up
             | KeyCode::Down
@@ -700,6 +713,10 @@ impl App {
                     "signed-out profiles hidden"
                 };
                 self.message = Some((Level::Info, label.into()));
+                Effect::Stay
+            }
+            KeyCode::Char('u') if self.screen == Screen::Home => {
+                self.spending = Some(Spending::default());
                 Effect::Stay
             }
             KeyCode::Char(c) if self.screen == Screen::Home => self.shortcut(c),

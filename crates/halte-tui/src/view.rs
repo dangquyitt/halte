@@ -1,7 +1,7 @@
-use crate::app::{App, Confirmation, Item, Level, Quota, Section, SignInChoice, Today, Usage};
+use crate::app::{App, Confirmation, Item, Level, Quota, Section, SignInChoice, Usage};
 use halte_core::accounts::SignIn;
 use halte_core::provider::Provider;
-use halte_core::usage::{compact, dollars};
+use halte_core::usage::{Period, compact, dollars};
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Flex, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -41,15 +41,15 @@ const MAX_WIDTH: u16 = 108;
 const COLUMNS_FROM: u16 = 90;
 const LOGO_ROWS: u16 = 8;
 
-fn dim() -> Style {
+pub fn dim() -> Style {
     Style::new().fg(Color::DarkGray)
 }
 
-fn accent() -> Style {
+pub fn accent() -> Style {
     Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)
 }
 
-fn good() -> Style {
+pub fn good() -> Style {
     Style::new().fg(Color::Green).add_modifier(Modifier::BOLD)
 }
 
@@ -57,7 +57,7 @@ fn warn() -> Style {
     Style::new().fg(Color::Yellow)
 }
 
-fn level_style(level: Level) -> Style {
+pub fn level_style(level: Level) -> Style {
     match level {
         Level::Info => dim(),
         Level::Good => good(),
@@ -142,6 +142,10 @@ pub fn draw(frame: &mut Frame, app: &App) {
     }
     if let Some(picker) = &app.history {
         draw_history(frame, picker);
+        return;
+    }
+    if let Some(spending) = &app.spending {
+        crate::spending::draw(frame, app, spending);
         return;
     }
     let [area] = Layout::horizontal([Constraint::Max(MAX_WIDTH)])
@@ -531,16 +535,24 @@ fn provider_title(provider: Provider) -> Line<'static> {
 }
 
 fn today_title(app: &App, provider: Provider, width: u16) -> Option<Line<'static>> {
-    let (_, today) = app.today.iter().find(|(p, _)| *p == provider)?;
-    let Today::Used { tokens, cost } = today else {
-        return Some(Line::styled(" Today · unavailable ", dim()));
+    if app.screen != crate::Screen::Home {
+        return None;
+    }
+    let today = app
+        .recorded
+        .get(&Period::Today)
+        .and_then(|recorded| recorded.iter().find(|(p, _)| *p == provider));
+    let usage = match today {
+        Some((_, Some(usage))) => usage,
+        Some((_, None)) => return Some(Line::styled(" Today · unavailable ", dim())),
+        None => return Some(Line::styled(" Today · … ", dim())),
     };
-    let unit = if width < 40 { "" } else { " tokens" };
+    let unit = if width < 48 { "" } else { " tokens" };
     Some(Line::from(vec![
         Span::styled(" Today · ", dim()),
-        Span::raw(format!("{}{unit}", compact(*tokens))),
+        Span::raw(format!("{}{unit}", compact(usage.tokens))),
         Span::styled(" · ", dim()),
-        Span::styled(format!("~{} ", dollars(*cost)), good()),
+        Span::styled(format!("~{} ", dollars(usage.cost)), good()),
     ]))
 }
 
@@ -867,7 +879,7 @@ fn draw_help(frame: &mut Frame, app: &App) {
             "a add   o sign out",
             "D remove   s signed out",
             "r refresh   t auto-switch",
-            "g history group",
+            "g history group   u usage",
             "? help   Esc cancel   q quit",
         ]
         .into_iter()
@@ -918,6 +930,10 @@ fn wrap_hints(app: &App, width: u16, item: Option<&Item>) -> Vec<Line<'static>> 
     if width < 50 {
         hints.retain(|(key, _)| !matches!(*key, "↑↓" | "q"));
     }
+    pack_hints(&hints, width)
+}
+
+pub fn pack_hints(hints: &[(&'static str, &'static str)], width: u16) -> Vec<Line<'static>> {
     let line = |hints: &[(&'static str, &'static str)]| {
         let mut spans = vec![];
         for (index, (key, action)) in hints.iter().enumerate() {
@@ -945,6 +961,7 @@ fn wrap_hints(app: &App, width: u16, item: Option<&Item>) -> Vec<Line<'static>> 
 mod tests {
     use super::*;
     use crate::app::{Account, Screen};
+    use halte_core::usage::Usage as RecordedUsage;
     use ratatui::{Terminal, backend::TestBackend};
 
     fn section(provider: Provider, emails: &[&str], quota: Quota) -> Section {
@@ -1349,21 +1366,22 @@ mod tests {
     #[test]
     fn cards_show_what_each_provider_used_today() {
         let mut app = sample(Screen::Home);
-        assert!(!screen_text(&app, 120, 40).contains("Today"));
-        app.today = vec![
-            (
-                Provider::Codex,
-                Today::Used {
-                    tokens: 13_837_511,
-                    cost: 1_008.14,
-                },
-            ),
-            (Provider::Claude, Today::Unavailable),
-        ];
+        assert!(screen_text(&app, 120, 40).contains("Today · …"));
+        let codex = RecordedUsage {
+            tokens: 13_837_511,
+            cost: 1_008.14,
+            ..RecordedUsage::default()
+        };
+        app.recorded.insert(
+            Period::Today,
+            vec![(Provider::Codex, Some(codex)), (Provider::Claude, None)],
+        );
         let wide = screen_text(&app, 120, 40);
         assert!(wide.contains("Today · 13.8M tokens · ~$1,008.14"), "{wide}");
         assert!(wide.contains("Today · unavailable"), "{wide}");
         let narrow = screen_text(&app, 34, 40);
         assert!(narrow.contains("Today · 13.8M · ~$1,008.14"), "{narrow}");
+        let login = screen_text(&sample(Screen::Login), 120, 40);
+        assert!(!login.contains("Today"), "{login}");
     }
 }
