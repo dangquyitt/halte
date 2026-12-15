@@ -159,6 +159,12 @@ pub struct Usage {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub enum Today {
+    Used { tokens: u64, cost: f64 },
+    Unavailable,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum Quota {
     Loading,
     Ready(Vec<Usage>),
@@ -399,6 +405,7 @@ impl HistoryPicker {
 pub struct App {
     pub screen: Screen,
     pub sections: Vec<Section>,
+    pub today: Vec<(Provider, Today)>,
     pub cursor: usize,
     pub show_retained: bool,
     // Remember rows by identity since background updates can move them.
@@ -416,6 +423,7 @@ impl App {
         let mut app = App {
             screen,
             sections,
+            today: Vec::new(),
             cursor: 0,
             show_retained: false,
             remembered: Vec::new(),

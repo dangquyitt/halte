@@ -68,5 +68,6 @@ Place Halte options **before** the provider name. Everything after it goes to th
 
 - [CLI and keyboard reference](docs/cli.md) covers account management, scripting and troubleshooting.
 - [Quota and automatic switching](docs/cli.md#quota-and-automatic-switching) explains how to check limits and opt in to switching.
+- [Tokens and cost](docs/cli.md#tokens-and-cost) covers `halte usage`, which shows the tokens used today and their estimated API cost.
 - [Storage and privacy](docs/storage.md) covers `~/.halte`, the `HALTE_HOME` override, shared files and profile removal.
 - [Development](docs/development.md) maps the Rust workspace and its tests.

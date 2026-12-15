@@ -48,6 +48,7 @@ Run `halte doctor --paths` to see the directories in use. Both configuration and
 │   └── data/
 ├── state/                    # selections and locks
 ├── cache/<provider>/         # <id>.json and .backoff files
+├── cache/prices.json         # model prices for halte usage
 └── shims/                    # codex and claude launchers
 ```
 

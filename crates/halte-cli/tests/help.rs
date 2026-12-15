@@ -25,7 +25,7 @@ fn overview_and_command_help_are_consistent() {
     for provider in ["codex", "claude"] {
         assert!(help(&["help", provider]).contains("[ARGS]"));
     }
-    for group in ["auth", "group", "doctor", "use", "current"] {
+    for group in ["auth", "group", "doctor", "use", "current", "usage"] {
         assert!(overview.contains(group));
         assert!(help(&[group, "--help"]).contains("Examples"));
     }
