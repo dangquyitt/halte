@@ -66,7 +66,7 @@ For a separate store, export `HALTE_HOME` as an absolute path to an empty dedica
 
 ## Profile layout
 
-Halte assigns a random ID before login. Look under `accounts/<provider>/<id>/` in the data directory.
+Halte assigns a random ID before login. If Halte is killed during a login, the next login for that provider removes the leftover directory unless it could hold history. Look under `accounts/<provider>/<id>/` in the data directory.
 
 | Entry | Contents |
 | --- | --- |

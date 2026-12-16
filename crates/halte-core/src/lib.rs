@@ -25,6 +25,8 @@ pub mod error;
 mod history;
 #[cfg(unix)]
 mod inherit;
+#[cfg(unix)]
+mod interrupt;
 pub mod overview;
 pub mod paths;
 mod pricing;

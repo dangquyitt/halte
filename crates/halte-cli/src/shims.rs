@@ -7,11 +7,40 @@ mod unix {
     use std::{
         env, fs, io,
         os::unix::fs::{DirBuilderExt, symlink},
+        path::{Path, PathBuf},
     };
+
+    // A package manager replaces the versioned directory behind a fixed link on PATH.
+    // Shims must point to the fixed link, or an upgrade leaves them dangling and the
+    // shell silently falls through to the original CLI.
+    fn stable_path(exe: &Path) -> PathBuf {
+        let path = env::var_os("PATH").unwrap_or_default();
+        env::split_paths(&path)
+            .filter(|dir| dir.is_absolute())
+            .map(|dir| dir.join("halte"))
+            .find(|candidate| candidate.canonicalize().is_ok_and(|real| real == exe))
+            .unwrap_or_else(|| exe.to_owned())
+    }
+
+    fn is_replaceable(link: &Path, target: &Path, exe: &Path) -> bool {
+        link.canonicalize().is_ok_and(|real| real == exe)
+            || (target.ends_with("halte") && matches!(link.try_exists(), Ok(false)))
+    }
+
+    fn replace_link(target: &Path, path: &Path) -> io::Result<()> {
+        let temporary = path.with_extension("halte-new");
+        match fs::remove_file(&temporary) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            result => result?,
+        }
+        symlink(target, &temporary)?;
+        fs::rename(temporary, path)
+    }
 
     pub(super) fn links(install: bool) -> io::Result<()> {
         let base = halte_core::paths::AppPaths::home()?;
         let exe = env::current_exe()?.canonicalize()?;
+        let target = stable_path(&exe);
         let dir = base.join("shims");
         for path in [&base, &dir] {
             if install {
@@ -37,8 +66,8 @@ mod unix {
         for provider in Provider::ALL {
             let path = dir.join(provider.as_str());
             match fs::read_link(&path) {
-                Ok(target) if target == exe => {
-                    if !install {
+                Ok(current) if is_replaceable(&path, &current, &exe) => {
+                    if !install || current != target {
                         changes.push(path);
                     }
                 }
@@ -57,7 +86,7 @@ mod unix {
         }
         for path in changes {
             if install {
-                symlink(&exe, path)?;
+                replace_link(&target, &path)?;
             } else {
                 fs::remove_file(path)?;
             }

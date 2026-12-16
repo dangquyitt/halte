@@ -161,6 +161,38 @@ halte doctor
     );
 }
 
+#[test]
+fn shims_survive_a_packaged_halte_upgrade() {
+    run_shims(
+        "halte-upgrade",
+        r#"
+mkdir -p "$HOME/Cellar/1/bin" "$HOME/Cellar/2/bin"
+mv "$HOME/bin/halte" "$HOME/Cellar/1/bin/halte"
+ln -s ../Cellar/1/bin/halte "$HOME/bin/halte"
+halte setup
+. "$HOME/.zshrc"
+for p in codex claude; do
+    EMAIL=work@example.com "$p" login
+    test "$(readlink "$HOME/.halte/shims/$p")" = "$HOME/bin/halte"
+done
+mv "$HOME/Cellar/1/bin/halte" "$HOME/Cellar/2/bin/halte"
+ln -sf ../Cellar/2/bin/halte "$HOME/bin/halte"
+for p in codex claude; do test "$("$p")" = work@example.com; done
+halte doctor
+
+for p in codex claude; do ln -sf "$HOME/Cellar/1/bin/halte" "$HOME/.halte/shims/$p"; done
+if halte doctor; then exit 1; fi
+halte setup
+halte doctor
+for p in codex claude; do test "$("$p")" = work@example.com; done
+
+ln -sf "$HOME/codex" "$HOME/.halte/shims/codex"
+if halte setup; then exit 1; fi
+test "$(readlink "$HOME/.halte/shims/codex")" = "$HOME/codex"
+"#,
+    );
+}
+
 fn run_shims(case: &str, script: &str) {
     let root = std::env::current_dir()
         .unwrap()

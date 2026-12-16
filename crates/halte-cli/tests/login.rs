@@ -2,7 +2,23 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::process::Command;
+
+const LOGIN_VARIABLES: [&str; 12] = [
+    "OPENAI_API_KEY",
+    "OPENAI_IDENTITY_TOKEN_FILE",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_IDENTITY_TOKEN",
+    "ANTHROPIC_IDENTITY_TOKEN_FILE",
+    "ANTHROPIC_PROFILE",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
+    "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+    "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+    "CLAUDE_CODE_USE_GATEWAY",
+    "CLAUDE_CODE_USE_MANTLE",
+];
 
 #[test]
 fn isolated_subscription_logins() {
@@ -21,9 +37,7 @@ fn isolated_subscription_logins() {
             .env("HOME", &root)
             .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
             .env("EMAIL", email)
-            .env("OPENAI_API_KEY", "ignore")
-            .env("ANTHROPIC_API_KEY", "ignore")
-            .env("CLAUDE_CODE_OAUTH_TOKEN", "ignore")
+            .envs(LOGIN_VARIABLES.map(|name| (name, "leaked-login")))
             .args(args)
             .output()
             .unwrap();
@@ -243,5 +257,47 @@ fn isolated_subscription_logins() {
         true,
     );
     assert_eq!(run(&["current", "codex"], "", true), "unselected\n");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn unfinished_logins_leave_nothing_behind() {
+    let root = std::env::current_dir()
+        .unwrap()
+        .join(format!("../../target/interrupt-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    for provider in ["codex", "claude"] {
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join(provider);
+        fs::write(&path, include_str!("fixtures/provider.sh")).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        let login = |email: &str| {
+            Command::new(env!("CARGO_BIN_EXE_halte"))
+                .env_clear()
+                .env("HOME", &root)
+                .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+                .env("EMAIL", email)
+                .args(["auth", "login", provider])
+                .process_group(0)
+                .output()
+                .unwrap()
+        };
+        let accounts = root.join(".halte/accounts").join(provider);
+        let interrupted = login("interrupt");
+        assert_eq!(interrupted.status.code(), Some(130), "{interrupted:?}");
+        assert_eq!(fs::read_dir(&accounts).unwrap().count(), 0, "{provider}");
+
+        let abandoned = accounts.join("a".repeat(32));
+        fs::create_dir_all(abandoned.join("data")).unwrap();
+        fs::write(abandoned.join("data/auth.json"), "secret").unwrap();
+        let history = accounts.join("b".repeat(32));
+        fs::create_dir_all(history.join("data/projects")).unwrap();
+        let marked = accounts.join("c".repeat(32));
+        fs::create_dir_all(marked.join("data")).unwrap();
+        fs::write(marked.join(".legacy-home"), "").unwrap();
+        assert!(login("a@example.com").status.success());
+        assert!(!abandoned.exists(), "{provider}");
+        assert!(history.exists() && marked.exists(), "{provider}");
+    }
     fs::remove_dir_all(root).unwrap();
 }
