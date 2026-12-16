@@ -18,7 +18,7 @@
     <a href="docs/cli.md"><strong>Explore the docs »</strong></a>
     <br />
     <br />
-    <a href="#usage">See It in Action</a>
+    <a href="#about-the-project">See It in Action</a>
     &middot;
     <a href="https://github.com/dangquyitt/halte/issues/new?template=bug_report.yml">Report Bug</a>
     &middot;
@@ -63,18 +63,7 @@
 
 ## About The Project
 
-```text
-╭ >_ Codex ──────────────────────────────────────────╮ ╭ ✻ Claude Code ────────────────────────────────────╮
-│   ○ personal@example.com                [isolated] │ │   ○ personal@example.com               [isolated] │
-│ ▸ ● work@example.com          default · [isolated] │ │   ● work@example.com         default · [isolated] │
-│   + sign in a new account                          │ │   + sign in a new account                         │
-│ History · isolated                                 │ │ History · isolated                                │
-│ Auto-switch off                                    │ │ Auto-switch off                                   │
-│ QUOTA · work@example.com  from 1m ago              │ │ QUOTA · work@example.com                          │
-│ 5-hour ████░░░░░░░░░░░░░░░░  18%  resets in 1h 59m │ │ 5-hour ██████░░░░░░░░░░░░░  32%  resets in 1h 59m │
-│ weekly ████████░░░░░░░░░░░░  41%  resets in 3d 0h  │ │ weekly ██████████░░░░░░░░░  55%  resets in 3d 0h  │
-╰───────────────────────── Today · 0 tokens · ~$0.00 ╯ ╰───────────────────── Today · 4.3M tokens · ~$1.13 ╯
-```
+![Halte switching between accounts, opening a history group and browsing usage by day, week and month](docs/images/halte.gif)
 
 Run `halte` to pick an account, or launch directly with your usual arguments.
 
