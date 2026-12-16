@@ -225,7 +225,9 @@ fn fetch_quota(provider: Provider, account: Account, sender: &Sender<Report>) {
     });
 }
 
-fn fetch_recorded(period: Period, sender: &Sender<(Period, Recorded)>) {
+type PeriodUsage = (Period, Recorded);
+
+fn fetch_recorded(period: Period, sender: &Sender<PeriodUsage>) {
     let sender = sender.clone();
     std::thread::spawn(move || {
         let Ok(paths) = AppPaths::discover() else {
@@ -252,6 +254,139 @@ fn refresh(app: &mut App, paths: &AppPaths, previews: &mut Previews) -> io::Resu
     Ok(())
 }
 
+/// Quota and usage requests that run while the screen stays responsive.
+struct Background<'a> {
+    previews: Previews,
+    sender: &'a Sender<Report>,
+    receiver: &'a Receiver<Report>,
+    recorded: (Sender<PeriodUsage>, Receiver<PeriodUsage>),
+    last_recorded: HashMap<Period, Instant>,
+    last_refresh: Option<Instant>,
+}
+
+impl<'a> Background<'a> {
+    fn new(sender: &'a Sender<Report>, receiver: &'a Receiver<Report>) -> Self {
+        Self {
+            previews: Previews::default(),
+            sender,
+            receiver,
+            recorded: channel(),
+            last_recorded: HashMap::new(),
+            last_refresh: None,
+        }
+    }
+
+    /// Show finished results and start the requests that the screen needs next.
+    fn update(&mut self, app: &mut App, paths: &AppPaths) {
+        let periods = [
+            (Period::Today, app.screen == Screen::Home),
+            (Period::All, app.spending.is_some()),
+        ];
+        for (period, shown) in periods {
+            let recent = self
+                .last_recorded
+                .get(&period)
+                .is_some_and(|started| started.elapsed() < RECORDED_INTERVAL);
+            if shown && !recent {
+                self.last_recorded.insert(period, Instant::now());
+                fetch_recorded(period, &self.recorded.0);
+            }
+        }
+        app.recorded.extend(self.recorded.1.try_iter());
+        for Report(provider, account, quota) in self.receiver.try_iter() {
+            self.previews.complete(app, provider, account, quota);
+        }
+        self.previews.update(app, paths, |provider, account| {
+            fetch_quota(provider, account, self.sender);
+        });
+    }
+
+    fn poll_interval(&self) -> Duration {
+        let busy = !self.previews.pending.is_empty()
+            || self.previews.requests.iter().any(|r| r.result.is_none());
+        Duration::from_millis(if busy { 32 } else { 200 })
+    }
+
+    fn refresh(&mut self, app: &mut App, paths: &AppPaths) -> io::Result<()> {
+        if self.last_refresh.is_some_and(|t| t.elapsed() < COOLDOWN) {
+            let text = "please wait a few seconds before refreshing";
+            app.message = Some((Level::Info, text.into()));
+            return Ok(());
+        }
+        self.last_refresh = Some(Instant::now());
+        refresh(app, paths, &mut self.previews)?;
+        self.last_recorded.clear();
+        app.message = Some((Level::Info, "accounts and usage refreshed".into()));
+        Ok(())
+    }
+}
+
+fn show(app: &mut App, result: io::Result<String>) {
+    app.message = Some(match result {
+        Ok(text) => (Level::Good, text),
+        Err(error) => (Level::Warn, error.to_string()),
+    });
+}
+
+fn change_groups(
+    app: &mut App,
+    paths: &AppPaths,
+    provider: Provider,
+    change: impl FnOnce(&Accounts) -> io::Result<String>,
+) -> io::Result<()> {
+    let accounts = Accounts::new(paths, provider);
+    show(app, change(&accounts));
+    if let Some(section) = app.sections.iter_mut().find(|s| s.provider == provider) {
+        section.groups = accounts.history_groups()?;
+    }
+    Ok(())
+}
+
+fn toggle_auto(app: &mut App, paths: &AppPaths, provider: Provider) {
+    let Some(section) = app.sections.iter_mut().find(|s| s.provider == provider) else {
+        return;
+    };
+    let enabled = !section.auto;
+    let result = Accounts::new(paths, provider).auto(enabled).map(|()| {
+        section.auto = enabled;
+        let state = if enabled { "on · groups only" } else { "off" };
+        format!("{provider} auto-switch {state}")
+    });
+    show(app, result);
+}
+
+/// A finished account change and the command that does the same.
+struct Change {
+    summary: String,
+    command: String,
+}
+
+fn set_default(paths: &AppPaths, provider: Provider, target: &Account) -> io::Result<Change> {
+    Accounts::new(paths, provider).select(&target.id)?;
+    Ok(Change {
+        summary: format!("{provider} default is now {}", target.email),
+        command: format!("halte use {provider} {}", target.email),
+    })
+}
+
+fn remove(
+    paths: &AppPaths,
+    provider: Provider,
+    account: &Account,
+    retained: bool,
+) -> io::Result<Change> {
+    let (state, flag) = if retained {
+        (ProfileState::SignedOut, " --signed-out")
+    } else {
+        (ProfileState::Active, "")
+    };
+    Accounts::new(paths, provider).remove(&account.id, state, |_| Ok(()))?;
+    Ok(Change {
+        summary: format!("removed {provider} profile {}", account.email),
+        command: format!("halte auth remove {provider} {}{flag} --yes", account.email),
+    })
+}
+
 fn event_loop(
     terminal: &mut Terminal<CrosstermBackend<io::Stderr>>,
     app: &mut App,
@@ -259,175 +394,81 @@ fn event_loop(
     sender: &Sender<Report>,
     receiver: &Receiver<Report>,
 ) -> io::Result<Option<Outcome>> {
-    let mut previews = Previews::default();
-    let mut last_refresh = None::<Instant>;
-    let (recorded_sender, recorded_receiver) = channel();
-    let mut last_recorded = HashMap::<Period, Instant>::new();
+    let mut background = Background::new(sender, receiver);
     loop {
-        let periods = [
-            (Period::Today, app.screen == Screen::Home),
-            (Period::All, app.spending.is_some()),
-        ];
-        for (period, shown) in periods {
-            let recent = last_recorded
-                .get(&period)
-                .is_some_and(|started| started.elapsed() < RECORDED_INTERVAL);
-            if shown && !recent {
-                last_recorded.insert(period, Instant::now());
-                fetch_recorded(period, &recorded_sender);
-            }
+        background.update(app, paths);
+        let area = terminal.draw(|frame| view::draw(frame, app))?.area;
+        if !event::poll(background.poll_interval())? {
+            continue;
         }
-        app.recorded.extend(recorded_receiver.try_iter());
-        for Report(provider, account, quota) in receiver.try_iter() {
-            previews.complete(app, provider, account, quota);
-        }
-        let effect = {
-            previews.update(app, paths, |provider, account| {
-                fetch_quota(provider, account, sender)
-            });
-            let area = terminal.draw(|frame| view::draw(frame, app))?.area;
-            let busy = !previews.pending.is_empty()
-                || previews
-                    .requests
-                    .iter()
-                    .any(|request| request.result.is_none());
-            let poll_ms = if busy { 32 } else { 200 };
-            if !event::poll(Duration::from_millis(poll_ms))? {
-                continue;
-            }
-            let Event::Key(key) = event::read()? else {
-                continue;
-            };
-            if view::too_small(area, app) {
-                match (key.code, key.modifiers) {
-                    (KeyCode::Char('q'), _) => return Ok(None),
-                    (KeyCode::Esc, _) | (KeyCode::Char('c'), KeyModifiers::CONTROL) => {}
-                    _ => continue,
-                }
-            }
-            app.handle_key(key)?
+        let Event::Key(key) = event::read()? else {
+            continue;
         };
-        let (result, exit) = match effect {
-            Effect::Stay => continue,
-            Effect::RenameGroup(provider, _, _) | Effect::DeleteGroup(provider, _) => {
-                let accounts = Accounts::new(paths, provider);
-                let result = match effect {
-                    Effect::RenameGroup(_, old, new) => accounts
-                        .rename_group(&old, &new)
-                        .map(|()| format!("Renamed {old} to {new}")),
-                    Effect::DeleteGroup(_, name) => accounts
-                        .delete_group(&name, || Ok(()))
-                        .map(|()| format!("Deleted group {name}")),
-                    _ => unreachable!(),
-                };
-                app.message = Some(match result {
-                    Ok(message) => (Level::Good, message),
-                    Err(error) => (Level::Warn, error.to_string()),
-                });
-                if let Some(section) = app.sections.iter_mut().find(|s| s.provider == provider) {
-                    section.groups = accounts.history_groups()?;
-                }
-                continue;
+        if view::too_small(area, app) {
+            match (key.code, key.modifiers) {
+                (KeyCode::Char('q'), _) => return Ok(None),
+                (KeyCode::Esc, _) | (KeyCode::Char('c'), KeyModifiers::CONTROL) => {}
+                _ => continue,
             }
-            Effect::SaveHistory(provider, account, name) => {
-                let group = (!name.is_empty()).then_some(name.as_str());
-                app.message = Some(
-                    match Accounts::new(paths, provider).set_history_group(&account.id, group) {
-                        Ok(()) => {
-                            if let Some(section) =
-                                app.sections.iter_mut().find(|s| s.provider == provider)
-                            {
-                                section.groups = Accounts::new(paths, provider).history_groups()?;
-                            }
-                            (
-                                Level::Good,
-                                match group {
-                                    Some(name) => format!("{} · group {name}", account.email),
-                                    None => format!("{} · isolated", account.email),
-                                },
-                            )
-                        }
-                        Err(error) => (Level::Warn, error.to_string()),
-                    },
-                );
+        }
+        let (result, exit) = match app.handle_key(key)? {
+            Effect::Stay => continue,
+            Effect::Quit => return Ok(None),
+            Effect::Exit(outcome) => return Ok(Some(outcome)),
+            Effect::Refresh => {
+                background.refresh(app, paths)?;
                 continue;
             }
             Effect::ToggleAuto(provider) => {
-                let accounts = Accounts::new(paths, provider);
-                if let Some(section) = app.sections.iter_mut().find(|s| s.provider == provider) {
-                    let enabled = !section.auto;
-                    app.message = Some(match accounts.auto(enabled) {
-                        Ok(()) => {
-                            section.auto = enabled;
-                            let state = if enabled { "on · groups only" } else { "off" };
-                            (Level::Good, format!("{provider} auto-switch {state}"))
-                        }
-                        Err(e) => (Level::Warn, e.to_string()),
-                    });
-                }
+                toggle_auto(app, paths, provider);
                 continue;
             }
-            Effect::Refresh => {
-                if last_refresh.is_some_and(|t| t.elapsed() < COOLDOWN) {
-                    app.message = Some((
-                        Level::Info,
-                        "please wait a few seconds before refreshing".into(),
-                    ));
-                } else {
-                    last_refresh = Some(Instant::now());
-                    refresh(app, paths, &mut previews)?;
-                    last_recorded.clear();
-
-                    app.message = Some((Level::Info, "accounts and usage refreshed".into()));
-                }
+            Effect::RenameGroup(provider, old, new) => {
+                change_groups(app, paths, provider, |accounts| {
+                    accounts.rename_group(&old, &new)?;
+                    Ok(format!("Renamed {old} to {new}"))
+                })?;
                 continue;
             }
-            Effect::Quit => return Ok(None),
-            Effect::Exit(outcome) => return Ok(Some(outcome)),
+            Effect::DeleteGroup(provider, name) => {
+                change_groups(app, paths, provider, |accounts| {
+                    accounts.delete_group(&name, || Ok(()))?;
+                    Ok(format!("Deleted group {name}"))
+                })?;
+                continue;
+            }
+            Effect::SaveHistory(provider, account, name) => {
+                change_groups(app, paths, provider, |accounts| {
+                    let group = (!name.is_empty()).then_some(name.as_str());
+                    accounts.set_history_group(&account.id, group)?;
+                    Ok(match group {
+                        Some(name) => format!("{} · group {name}", account.email),
+                        None => format!("{} · isolated", account.email),
+                    })
+                })?;
+                continue;
+            }
             Effect::SetDefault {
                 provider,
                 target,
                 exit,
-            } => {
-                let accounts = Accounts::new(paths, provider);
-                let result = accounts.select(&target.id).map(|()| Outcome::Done {
-                    summary: format!("{provider} default is now {}", target.email),
-                    command: format!("halte use {provider} {}", target.email),
-                });
-                (result, exit)
-            }
+            } => (set_default(paths, provider, &target), exit),
             Effect::Remove {
                 provider,
                 account,
                 retained,
                 exit,
-            } => {
-                let state = if retained {
-                    ProfileState::SignedOut
-                } else {
-                    ProfileState::Active
-                };
-                let result = Accounts::new(paths, provider)
-                    .remove(&account.id, state, |_| Ok(()))
-                    .map(|_| Outcome::Done {
-                        summary: format!("removed {provider} profile {}", account.email),
-                        command: format!(
-                            "halte auth remove {provider} {}{} --yes",
-                            account.email,
-                            if retained { " --signed-out" } else { "" }
-                        ),
-                    });
-                (result, exit)
-            }
+            } => (remove(paths, provider, &account, retained), exit),
         };
         match result {
-            Ok(done) if exit => return Ok(Some(done)),
-            Ok(Outcome::Done { summary, .. }) => {
-                refresh(app, paths, &mut previews)?;
-                app.message = Some((Level::Good, summary));
+            Ok(Change { summary, command }) if exit => {
+                return Ok(Some(Outcome::Done { summary, command }));
             }
-            Ok(_) => {}
-            Err(error) => app.message = Some((Level::Warn, error.to_string())),
+            Ok(Change { summary, .. }) => {
+                refresh(app, paths, &mut background.previews)?;
+                show(app, Ok(summary));
+            }
+            Err(error) => show(app, Err(error)),
         }
     }
 }
