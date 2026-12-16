@@ -92,6 +92,8 @@ pub struct Usage {
     ///
     /// Requests without a readable time use the date `unknown`.
     pub details: BTreeMap<(String, String), Detail>,
+    /// Files and directories that could not be read, so their usage is missing.
+    pub unreadable: u64,
 }
 
 /// Calendar unit that groups [`Usage::details`].
@@ -320,9 +322,10 @@ impl Accounts {
     /// Total the transcripts of the original CLI, every managed profile and every group.
     ///
     /// Only transcripts still on disk count. Lines that cannot be parsed are skipped.
+    /// [`Usage::unreadable`] counts files and directories that could not be read.
     ///
     /// # Errors
-    /// A transcript directory or file could not be read.
+    /// The home directory is unknown or the period cannot be computed.
     pub fn recorded_usage(&self, period: Period, prices: &Prices) -> io::Result<Usage> {
         let since = Since::period(period)?;
         let home =
@@ -336,18 +339,22 @@ impl Accounts {
                 self.store.root().to_owned(),
             ],
         };
-        let mut files = BTreeSet::new();
+        let mut scan = Scan {
+            provider: self.provider,
+            since: &since,
+            files: BTreeSet::new(),
+            unreadable: 0,
+        };
         for root in roots {
-            match root.canonicalize() {
-                Ok(root) => transcripts(&root, self.provider, &since, &mut files)?,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e),
-            }
+            let found = root.canonicalize().and_then(|root| scan.directory(&root));
+            scan.unreadable += failures(&found);
         }
-        match self.provider {
-            Provider::Claude => claude_usage(&files, &since, prices),
-            Provider::Codex => codex_usage(&files, &since, prices),
-        }
+        let mut usage = match self.provider {
+            Provider::Claude => claude_usage(&scan.files, &since, prices),
+            Provider::Codex => codex_usage(&scan.files, &since, prices),
+        };
+        usage.unreadable += scan.unreadable;
+        Ok(usage)
     }
 }
 
@@ -385,29 +392,46 @@ fn thousands(whole: &str) -> String {
     grouped
 }
 
-fn transcripts(
-    dir: &Path,
+// Transcripts can disappear during a scan because the providers delete old ones.
+fn failures(result: &io::Result<()>) -> u64 {
+    match result {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => 1,
+        _ => 0,
+    }
+}
+
+struct Scan<'a> {
     provider: Provider,
-    since: &Since,
-    files: &mut BTreeSet<PathBuf>,
-) -> io::Result<()> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
+    since: &'a Since,
+    files: BTreeSet<PathBuf>,
+    unreadable: u64,
+}
+
+impl Scan<'_> {
+    fn directory(&mut self, dir: &Path) -> io::Result<()> {
+        for entry in fs::read_dir(dir)? {
+            let visited = self.entry(&entry?);
+            self.unreadable += failures(&visited);
+        }
+        Ok(())
+    }
+
+    fn entry(&mut self, entry: &fs::DirEntry) -> io::Result<()> {
         let kind = entry.file_type()?;
         if kind.is_dir() {
-            transcripts(&entry.path(), provider, since, files)?;
-        } else if kind.is_file() {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if name.ends_with(".jsonl")
-                && (provider == Provider::Claude || name.starts_with("rollout-"))
-                && since.may_include_file(entry.metadata()?.modified()?)
-            {
-                files.insert(entry.path());
-            }
+            return self.directory(&entry.path());
         }
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if kind.is_file()
+            && name.ends_with(".jsonl")
+            && (self.provider == Provider::Claude || name.starts_with("rollout-"))
+            && self.since.may_include_file(entry.metadata()?.modified()?)
+        {
+            self.files.insert(entry.path());
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 fn for_each_line(path: &Path, mut visit: impl FnMut(&str)) -> io::Result<()> {
@@ -424,11 +448,11 @@ fn for_each_line(path: &Path, mut visit: impl FnMut(&str)) -> io::Result<()> {
 
 // Claude Code writes one line per content block and copies lines into resumed
 // sessions, each time with the usage of the whole request.
-fn claude_usage(files: &BTreeSet<PathBuf>, since: &Since, prices: &Prices) -> io::Result<Usage> {
+fn claude_usage(files: &BTreeSet<PathBuf>, since: &Since, prices: &Prices) -> Usage {
     let mut usage = Usage::default();
     let mut requests = HashMap::<(String, Option<String>), Request>::new();
     for file in files {
-        for_each_line(file, |line| {
+        let read = for_each_line(file, |line| {
             if !line.contains("\"usage\"") {
                 return;
             }
@@ -451,12 +475,13 @@ fn claude_usage(files: &BTreeSet<PathBuf>, since: &Since, prices: &Prices) -> io
             {
                 requests.insert(key, request);
             }
-        })?;
+        });
+        usage.unreadable += failures(&read);
     }
     requests
         .values()
         .for_each(|request| usage.add(request, prices));
-    Ok(usage)
+    usage
 }
 
 const CODEX_LINES: [&str; 5] = [
@@ -578,12 +603,12 @@ impl Rollout {
     }
 }
 
-fn codex_usage(files: &BTreeSet<PathBuf>, since: &Since, prices: &Prices) -> io::Result<Usage> {
+fn codex_usage(files: &BTreeSet<PathBuf>, since: &Since, prices: &Prices) -> Usage {
     let mut usage = Usage::default();
     let mut compactions = HashSet::new();
     for file in files {
         let mut rollout = Rollout::default();
-        for_each_line(file, |line| {
+        let read = for_each_line(file, |line| {
             if !CODEX_LINES.iter().any(|kind| line.contains(kind)) {
                 return;
             }
@@ -593,14 +618,15 @@ fn codex_usage(files: &BTreeSet<PathBuf>, since: &Since, prices: &Prices) -> io:
             {
                 usage.add(&request, prices);
             }
-        })?;
+        });
+        usage.unreadable += failures(&read);
         for (id, request) in rollout.separate_compactions() {
             if compactions.insert(id) {
                 usage.add(&request, prices);
             }
         }
     }
-    Ok(usage)
+    usage
 }
 
 #[cfg(test)]
@@ -661,7 +687,7 @@ mod tests {
                 ],
             ],
         );
-        let usage = claude_usage(&files, &Since(None), &built_in_prices()).unwrap();
+        let usage = claude_usage(&files, &Since(None), &built_in_prices());
         assert_eq!(usage.tokens, 1_350 + 1_160);
         assert_eq!(usage.unpriced_tokens, 1_160);
         assert!(usage.unpriced_models.contains("future-model"));
@@ -686,7 +712,7 @@ mod tests {
                 &[context("gpt-6.2-sol"), count(900_000, 500)],
             ],
         );
-        let usage = codex_usage(&files, &Since(None), &built_in_prices()).unwrap();
+        let usage = codex_usage(&files, &Since(None), &built_in_prices());
         assert_eq!(usage.tokens, 1_010 + 2_010 + 510);
         assert_eq!(usage.unpriced_tokens, 2_010);
         assert!((usage.cost - 0.0032).abs() < 1e-9, "{}", usage.cost);
@@ -707,7 +733,7 @@ mod tests {
                 at("2026-12-13", claude("d", "claude-opus-5-5", 200)),
             ]],
         );
-        let usage = claude_usage(&files, &Since(None), &built_in_prices()).unwrap();
+        let usage = claude_usage(&files, &Since(None), &built_in_prices());
         assert_eq!(usage.details.len(), 3);
         let first = usage.details.first_key_value().unwrap();
         assert_eq!(first.0.1, "claude-opus-5-5");
@@ -873,7 +899,7 @@ mod tests {
             ]],
         );
         let start = Since(Some("2026-12-14T17:00:00Z".parse().unwrap()));
-        let usage = codex_usage(&files, &start, &built_in_prices()).unwrap();
+        let usage = codex_usage(&files, &start, &built_in_prices());
         assert_eq!(usage.tokens, 510);
         assert_eq!(usage.unpriced_tokens, 0);
         fs::remove_dir_all(root).unwrap();
@@ -934,7 +960,7 @@ mod tests {
             lines.extend(settings);
             lines.push(count(1_000, 1_000));
             let (root, files) = sample("speed", &[&lines]);
-            let usage = codex_usage(&files, &Since(None), &built_in_prices()).unwrap();
+            let usage = codex_usage(&files, &Since(None), &built_in_prices());
             assert!(
                 (usage.cost - expected).abs() < 1e-9,
                 "{name}: {}",
@@ -964,7 +990,7 @@ mod tests {
         first.extend(local);
         first.extend(remote.clone());
         let (root, files) = sample("compaction", &[&first, &remote]);
-        let usage = codex_usage(&files, &Since(None), &built_in_prices()).unwrap();
+        let usage = codex_usage(&files, &Since(None), &built_in_prices());
         assert_eq!(usage.tokens, 1_010 + 710 + 510);
         fs::remove_dir_all(root).unwrap();
     }

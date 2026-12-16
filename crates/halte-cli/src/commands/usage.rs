@@ -70,7 +70,7 @@ pub(super) fn execute(
             )?;
         }
     }
-    if let Some(note) = unpriced(&usages) {
+    for note in warnings(&usages) {
         let look = Look::stderr();
         writeln!(
             io::stderr().lock(),
@@ -111,6 +111,7 @@ fn write_json(
                 "cost_usd": usage.cost,
                 "unpriced_tokens": usage.unpriced_tokens,
                 "unpriced_models": usage.unpriced_models,
+                "unreadable_files": usage.unreadable,
                 "details": details,
             })
         })
@@ -152,13 +153,21 @@ fn write_note(
     } else {
         format!("{range}. Cost is estimated at {source} API prices.")
     };
-    if let Some(unpriced) = unpriced(usages) {
-        note = format!("{note}\n{unpriced}");
+    for warning in warnings(usages) {
+        note = format!("{note}\n{warning}");
     }
     for line in note.lines() {
         writeln!(out, "{}", look.paint(line, Tone::Dim))?;
     }
     Ok(())
+}
+
+fn warnings(usages: &[(Provider, Usage)]) -> Vec<String> {
+    let unreadable: u64 = usages.iter().map(|(_, usage)| usage.unreadable).sum();
+    let missing = (unreadable > 0).then(|| {
+        format!("Totals are incomplete: {unreadable} transcript files or folders cannot be read")
+    });
+    missing.into_iter().chain(unpriced(usages)).collect()
 }
 
 fn unpriced(usages: &[(Provider, Usage)]) -> Option<String> {
@@ -204,6 +213,17 @@ mod tests {
             (
                 vec![(Provider::Codex, Usage::default())],
                 "Today. No usage recorded.\n",
+            ),
+            (
+                vec![(
+                    Provider::Claude,
+                    Usage {
+                        tokens: 1,
+                        unreadable: 2,
+                        ..Usage::default()
+                    },
+                )],
+                "Today. Cost is estimated at LiteLLM API prices.\nTotals are incomplete: 2 transcript files or folders cannot be read\n",
             ),
         ];
         for (usages, expected) in cases {

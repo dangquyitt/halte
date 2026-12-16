@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 #[derive(Serialize, Deserialize)]
 struct Metadata {
@@ -38,6 +39,27 @@ impl Store {
 
     pub fn lock(&self) -> io::Result<fs::File> {
         storage::lock_selection(&self.active)
+    }
+
+    /// Wait for a short update in another process to finish.
+    pub fn lock_within(&self, limit: Duration) -> io::Result<fs::File> {
+        let deadline = Instant::now() + limit;
+        loop {
+            match self.lock() {
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                result => return result,
+            }
+        }
+    }
+
+    /// Allow one sign-in at a time without blocking launches while it waits for a browser.
+    pub fn lock_login(&self) -> io::Result<fs::File> {
+        storage::lock(
+            &self.active.with_extension("login.lock"),
+            "another sign-in is in progress",
+        )
     }
 
     pub fn list(&self, state: ProfileState) -> io::Result<Vec<Profile>> {
@@ -88,7 +110,7 @@ impl Store {
         storage::save(&self.directory.join(&profile.id).join(".signed-out"), "")
     }
 
-    // The caller holds the provider lock, so no other sign-in is using these directories.
+    // The caller holds the sign-in lock, so no other sign-in is using these directories.
     // Keep anything that could hold history, even without account metadata.
     fn discard_unfinished_logins(&self) -> io::Result<()> {
         for entry in fs::read_dir(&self.directory)? {
@@ -174,7 +196,13 @@ fn read_profile(
         return Ok(None);
     }
     let root = directory.join(&id);
-    if !root.symlink_metadata()?.is_dir()
+    let meta = match root.symlink_metadata() {
+        Ok(meta) => meta,
+        // A cancelled sign-in or a removal can delete it after the listing.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if !meta.is_dir()
         || root.join(".signed-out").try_exists()? != (state == ProfileState::SignedOut)
     {
         return Ok(None);

@@ -3,7 +3,8 @@
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 const LOGIN_VARIABLES: [&str; 12] = [
     "OPENAI_API_KEY",
@@ -299,5 +300,59 @@ fn unfinished_logins_leave_nothing_behind() {
         assert!(!abandoned.exists(), "{provider}");
         assert!(history.exists() && marked.exists(), "{provider}");
     }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn launches_continue_while_another_sign_in_waits() {
+    let root = std::env::current_dir()
+        .unwrap()
+        .join(format!("../../target/waiting-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("codex");
+    fs::write(&path, include_str!("fixtures/provider.sh")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    let halte = |args: &[&str], email: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_halte"));
+        command
+            .env_clear()
+            .env("HOME", &root)
+            .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+            .env("EMAIL", email)
+            .args(args);
+        command
+    };
+    let login = ["auth", "login", "codex"];
+    assert!(
+        halte(&login, "a@example.com")
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+
+    let mut waiting = halte(&login, "slow@example.com")
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !root.join("waiting").exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let launched = halte(&["codex"], "").output().unwrap();
+    let second = halte(&login, "b@example.com").output().unwrap();
+    fs::write(root.join("release"), "").unwrap();
+    assert!(waiting.wait().unwrap().success());
+
+    assert_eq!(launched.stdout, b"a@example.com", "{launched:?}");
+    assert!(!second.status.success());
+    let message = String::from_utf8(second.stderr).unwrap();
+    assert!(
+        message.contains("another sign-in is in progress"),
+        "{message}"
+    );
+    let current = halte(&["current", "codex"], "").output().unwrap();
+    assert_eq!(current.stdout, b"slow@example.com\n");
     fs::remove_dir_all(root).unwrap();
 }

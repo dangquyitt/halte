@@ -24,6 +24,10 @@ case "$*" in
     printf '%s|%s\n' "$*" "${BROWSER:-}" >> "$HOME/signin.log"
     test "$EMAIL" != cancel || exit 3
     if [ "$EMAIL" = interrupt ]; then echo secret > "$dir/auth.json"; kill -INT 0; sleep 5; fi
+    if [ "$EMAIL" = slow@example.com ]; then
+      : > "$HOME/waiting"
+      while [ ! -e "$HOME/release" ]; do sleep 0.05; done
+    fi
     printf %s "$EMAIL" > "$dir/email" ;;
   app-server)
     read -r init

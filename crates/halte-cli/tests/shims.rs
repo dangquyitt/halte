@@ -193,6 +193,25 @@ test "$(readlink "$HOME/.halte/shims/codex")" = "$HOME/codex"
     );
 }
 
+#[test]
+fn bash_finds_the_shims_after_setup_and_uninstall_restores_its_files() {
+    run_shims(
+        "bash",
+        r#"
+export SHELL=/bin/bash
+if [ "$(uname)" = Darwin ]; then start=-lc; else start=-ic; fi
+printf 'name=caf\351\n' | tee "$HOME/.bashrc" "$HOME/.profile" > "$HOME/original"
+halte setup
+halte setup
+bash "$start" 'command -v codex' 2>/dev/null | grep -qx "$HOME/.halte/shims/codex"
+test ! -e "$HOME/.bash_profile"
+halte uninstall --yes
+cmp "$HOME/original" "$HOME/.bashrc"
+cmp "$HOME/original" "$HOME/.profile"
+"#,
+    );
+}
+
 fn run_shims(case: &str, script: &str) {
     let root = std::env::current_dir()
         .unwrap()

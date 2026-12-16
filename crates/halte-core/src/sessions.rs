@@ -6,7 +6,6 @@
 //! through a temporary copy, so a Codex process that still has the session open
 //! keeps writing to the replaced file and those later entries are lost. Halte
 //! remembers when it last scanned and reads only sessions that changed since.
-use crate::accounts::Accounts;
 use serde_json::Value;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -36,27 +35,25 @@ fn unix_seconds(time: SystemTime) -> u64 {
         .as_secs()
 }
 
-impl Accounts {
-    /// Share the Codex sessions that changed since the last scan, then remember when
-    /// this scan ran.
-    #[cfg(unix)]
-    pub(crate) fn share_codex_sessions(&self, home: &Path) {
-        let marker = home.join(".halte-scan");
-        let after: u64 = fs::read_to_string(&marker)
-            .ok()
-            .and_then(|value| value.trim().parse().ok())
-            .unwrap_or(0);
-        let until = unix_seconds(SystemTime::now());
-        // Files written just after the previous launch can have the same second.
-        share_all(
-            home,
-            Window {
-                after: after.saturating_sub(1),
-                until,
-            },
-        );
-        let _ = crate::storage::save(&marker, &until.to_string());
-    }
+/// Share the Codex sessions that changed since the last scan, then remember when
+/// this scan ran.
+#[cfg(unix)]
+pub(crate) fn share(home: &Path) {
+    let marker = home.join(".halte-scan");
+    let after: u64 = fs::read_to_string(&marker)
+        .ok()
+        .and_then(|value| value.trim().parse().ok())
+        .unwrap_or(0);
+    let until = unix_seconds(SystemTime::now());
+    // Files written just after the previous launch can have the same second.
+    share_all(
+        home,
+        Window {
+            after: after.saturating_sub(1),
+            until,
+        },
+    );
+    let _ = crate::storage::save(&marker, &until.to_string());
 }
 
 fn share_all(codex_home: &Path, window: Window) -> usize {
