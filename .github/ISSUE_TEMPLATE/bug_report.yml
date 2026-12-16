@@ -1,0 +1,51 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Remove emails, tokens and conversation text before you submit. Report security problems privately, as described in SECURITY.md.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Include the exact error message and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `halte ...`
+        2. Press ...
+    validations:
+      required: true
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Provider
+      options: [Codex, Claude Code, Both, Not related to a provider]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Halte version
+      description: Output of `halte --version`, or the commit you built.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System and shell
+      placeholder: macOS 27, zsh
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of halte doctor
+      description: It contains paths with your user name. Edit them if you prefer.
+      render: text
