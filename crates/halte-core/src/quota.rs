@@ -57,6 +57,11 @@ fn now() -> u64 {
         .as_secs()
 }
 
+// Providers can report more than 100 when usage runs past the limit.
+fn percentage(used: f64) -> Option<f64> {
+    (used >= 0.0).then(|| used.min(100.0))
+}
+
 fn windows(value: &Value, claude: bool) -> io::Result<Vec<Window>> {
     let (names, used, reset) = if claude {
         (["five_hour", "seven_day"], "used_percentage", "resets_at")
@@ -71,7 +76,7 @@ fn windows(value: &Value, claude: bool) -> io::Result<Vec<Window>> {
         }
         let used = w[used]
             .as_f64()
-            .filter(|p| (0.0..=100.0).contains(p))
+            .and_then(percentage)
             .ok_or_else(|| io::Error::other("invalid usage percentage"))?;
         result.push(Window {
             name: name.into(),
@@ -114,10 +119,9 @@ fn api_windows(value: &Value) -> io::Result<Vec<Window>> {
         .into_iter()
         .filter_map(|name| {
             let window = &value[name];
-            let used = window["utilization"].as_f64()?;
-            (0.0..=100.0).contains(&used).then(|| Window {
+            Some(Window {
                 name: name.into(),
-                used,
+                used: window["utilization"].as_f64().and_then(percentage)?,
                 reset: claude_usage::timestamp(&window["resets_at"]),
             })
         })
@@ -408,8 +412,13 @@ mod tests {
                 ]),
             ),
             (
-                "out of range",
+                "past the limit",
                 json!({"five_hour": {"utilization": 140.0}}),
+                Some(vec![("five_hour", 100.0, None)]),
+            ),
+            (
+                "negative",
+                json!({"five_hour": {"utilization": -1.0}}),
                 None,
             ),
             ("empty", json!({}), None),

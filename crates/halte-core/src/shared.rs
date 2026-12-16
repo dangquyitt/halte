@@ -121,19 +121,10 @@ impl Accounts {
         scan: bool,
     ) -> io::Result<()> {
         // Concurrent terminals may both need to initialize shared links.
-        // Bound the wait because login also holds this lock during browser auth.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
-        let _lock = loop {
-            match self.store.lock() {
-                Err(e)
-                    if e.kind() == io::ErrorKind::WouldBlock
-                        && std::time::Instant::now() < deadline =>
-                {
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-                result => break result?,
-            }
-        };
+        // Bound the wait because removal holds this lock while it asks for confirmation.
+        let _lock = self
+            .store
+            .lock_within(std::time::Duration::from_millis(500))?;
         // Revalidate under the lock in case a launch raced removal or logout.
         let valid = if follow_default {
             self.current()?.is_some_and(|p| p.id == profile.id)
@@ -154,7 +145,7 @@ impl Accounts {
         crate::paths::private_tree(&history)?;
         self.link_paths(data, &history)?;
         if scan && group.is_some() && self.provider == Provider::Codex {
-            self.share_codex_sessions(&history);
+            crate::sessions::share(&history);
         }
         Ok(())
     }

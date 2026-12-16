@@ -8,7 +8,12 @@ use crate::paths::AppPaths;
 use crate::provider::Provider;
 use crate::store::Store;
 use std::ffi::OsString;
+use std::fs::File;
 use std::io;
+use std::time::Duration;
+
+// A finished sign-in is worth waiting for. Removal can hold the lock while it asks.
+const LOGIN_LOCK_WAIT: Duration = Duration::from_secs(30);
 
 /// Result of comparing the provider CLI identity with a stored profile.
 #[derive(Debug, PartialEq, Eq)]
@@ -145,11 +150,17 @@ impl Accounts {
         self.login_and_select(method, &[])
     }
 
-    fn register_login(&self, method: SignIn, claude_options: &[OsString]) -> io::Result<Profile> {
-        // Two concurrent logins could otherwise pass the duplicate check
-        // before either one publishes its metadata.
-        self.store.create(|path| {
+    /// Return the new profile with the provider lock, so that it can be selected.
+    fn register_login(
+        &self,
+        method: SignIn,
+        claude_options: &[OsString],
+    ) -> io::Result<(Profile, Option<File>)> {
+        let mut lock = None;
+        let profile = self.store.create(|path| {
             let email = self.provider.login(path, method, claude_options)?;
+            // Launches need this lock, so take it only after the browser step.
+            lock = Some(self.store.lock_within(LOGIN_LOCK_WAIT)?);
             let existing = self.list()?;
             if existing
                 .iter()
@@ -158,7 +169,8 @@ impl Accounts {
                 return Err(AccountError::Duplicate.into());
             }
             Ok(email)
-        })
+        })?;
+        Ok((profile, lock))
     }
 
     /// Run a subscription login in a new home and select it after identity checks.
@@ -171,7 +183,7 @@ impl Accounts {
         method: SignIn,
         claude_options: &[OsString],
     ) -> io::Result<Profile> {
-        let _lock = self.store.lock()?;
+        let _login = self.store.lock_login()?;
         #[cfg(unix)]
         let hold = crate::interrupt::hold()?;
         let registered = self.register_login(method, claude_options);
@@ -183,7 +195,7 @@ impl Accounts {
                 error
             }
         });
-        let mut profile = registered?;
+        let (mut profile, _lock) = registered?;
         if !profile.is_default {
             self.store.select(&profile.id)?;
             profile.is_default = true;

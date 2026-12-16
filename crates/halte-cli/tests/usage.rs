@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -113,5 +113,22 @@ fn usage_covers_native_profile_and_group_history_once() {
     assert_eq!(json[0]["details"][0]["date"], "2020-01");
     assert_eq!(json[0]["details"][0]["input_tokens"], 2_000_000);
     assert_eq!(json.as_array().unwrap().len(), 1);
+
+    let before = run(&["usage"]);
+    let blocked = home.join(".claude/projects/blocked");
+    fs::create_dir(&blocked).unwrap();
+    let file = home.join(".claude/projects/app/blocked.jsonl");
+    fs::write(&file, "").unwrap();
+    for path in [&blocked, &file] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    // Root reads everything, so the files only count as unreadable for other users.
+    if fs::File::open(&file).is_err() {
+        assert_eq!(run(&["usage"]), before);
+        let json: serde_json::Value =
+            serde_json::from_str(&run(&["usage", "claude", "--json"])).unwrap();
+        assert_eq!(json[0]["unreadable_files"], 2);
+    }
+    fs::set_permissions(&blocked, fs::Permissions::from_mode(0o700)).unwrap();
     fs::remove_dir_all(home).unwrap();
 }

@@ -29,13 +29,13 @@ fn private_file() -> OpenOptions {
 // The OS releases this advisory lock when the returned handle is dropped.
 // Leave the lock file in place so every writer locks the same inode.
 pub(crate) fn lock_selection(active: &Path) -> io::Result<File> {
-    let file = private_file()
-        .create(true)
-        .open(active.with_extension("lock"))?;
+    lock(&active.with_extension("lock"), "account update in progress")
+}
+
+pub(crate) fn lock(path: &Path, busy: &'static str) -> io::Result<File> {
+    let file = private_file().create(true).open(path)?;
     file.try_lock().map_err(|err| match err {
-        fs::TryLockError::WouldBlock => {
-            io::Error::new(io::ErrorKind::WouldBlock, "account update in progress")
-        }
+        fs::TryLockError::WouldBlock => io::Error::new(io::ErrorKind::WouldBlock, busy),
         fs::TryLockError::Error(err) => err,
     })?;
     Ok(file)

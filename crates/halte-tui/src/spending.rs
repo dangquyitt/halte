@@ -217,6 +217,10 @@ fn note(shown: &[&(Provider, Option<Usage>)]) -> Option<String> {
         return Some(format!("{provider} usage unavailable"));
     }
     let usages = || shown.iter().filter_map(|(_, usage)| usage.as_ref());
+    let unreadable: u64 = usages().map(|usage| usage.unreadable).sum();
+    if unreadable > 0 {
+        return Some(format!("Incomplete: {unreadable} files cannot be read"));
+    }
     let tokens: u64 = usages().map(|usage| usage.unpriced_tokens).sum();
     let models: Vec<_> = usages()
         .flat_map(|usage| &usage.unpriced_models)
