@@ -27,7 +27,7 @@ Local Codex sessions use `--no-daemon` so a shared server cannot reuse an earlie
 
 ### Shims
 
-Run `halte setup` on Unix. It creates two symlinks in `~/.halte/shims` by default, pointing to the installed Halte binary. It adds a marked PATH block to the startup file for zsh, bash, sh or fish. Repeating setup maintains one block. Open a new terminal and run `halte doctor`. Use `command -v codex` and `command -v claude` to check which executables your shell finds first. Aliases, shell functions, absolute paths and IDEs with a different PATH can bypass the shims.
+Run `halte setup` on Unix. It creates two symlinks in `~/.halte/shims` by default, pointing to the `halte` command on your PATH, so they keep working after a package manager upgrades Halte. Run setup again if `halte doctor` reports an incorrect link. It adds a marked PATH block to the startup file for zsh, bash, sh or fish. Repeating setup maintains one block. Open a new terminal and run `halte doctor`. Use `command -v codex` and `command -v claude` to check which executables your shell finds first. Aliases, shell functions, absolute paths and IDEs with a different PATH can bypass the shims.
 
 **Space** and `halte use` save a profile ID locally. Each shim reads the current selection, prepares the profile environment and forwards arguments to the original CLI. Running sessions keep their existing environment.
 
@@ -35,7 +35,7 @@ Halte resolves the provider executable on each launch. After a Homebrew upgrade,
 
 Interactive setup offers sign-in for each installed provider without a managed profile. Halte can display the original CLI email during setup. It leaves that login alone. Answer **y** to create a separate managed profile, or press Enter to skip. Non-interactive setup prints a sign-in command and never opens a login flow.
 
-With shims on PATH, `codex login`, `codex login --device-auth`, `claude auth login` and the alias `claude login` sign in to a fresh profile. Halte verifies the email and selects the new account. A failed, cancelled or duplicate login leaves the previous selection intact. Switch to an existing email with `halte use <provider> <email>`. Refresh an already open picker with **r**.
+With shims on PATH, `codex login`, `codex login --device-auth`, `claude auth login` and the alias `claude login` sign in to a fresh profile. Halte verifies the email and selects the new account. A failed, cancelled or duplicate login leaves the previous selection intact and its files are removed. Switch to an existing email with `halte use <provider> <email>`. Refresh an already open picker with **r**.
 
 This integration covers subscription sign-ins. API keys, Claude Console, in-session slash commands and direct executable paths bypass it. Through the shims, `codex logout` and `claude auth logout` update Halte just like `halte auth logout`. A failed logout keeps the saved selection.
 
@@ -170,7 +170,7 @@ Usage includes the original CLI, every managed profile and every history group, 
 
 - **Tokens** include input, cache reads, cache writes and output. Repeated transcript lines count once.
 - **Cost is an estimate.** A subscription does not bill these amounts. Halte downloads the public [LiteLLM price list](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json) once a day and saves the Claude and GPT prices in `cache/prices.json`. If the download fails, it keeps the saved prices and tries again after an hour. Built-in prices cover the first offline run and models missing from LiteLLM. Codex fast, ultrafast and flex turns use their own rates. `codex-auto-review` does not reveal its model, so Halte prices it as GPT-5.6 Luna, or GPT-5.4 before 2026-07-30. Models without a known price count toward tokens and are named below the table.
-- **Only transcripts still on disk count.** Claude Code deletes old transcripts after its `cleanupPeriodDays` setting, and removing a profile deletes its isolated history.
+- **Only transcripts still on disk count.** Claude Code deletes old transcripts after its `cleanupPeriodDays` setting, so raise it to see older usage. Removing a profile deletes its isolated history.
 
 Narrow terminals show short counts such as `13.8M` and then leave out columns. `--json` always has exact counts, with the rows under `details`. Piped output is tab-separated provider, date, model, input, output, cache write, cache read, total tokens and USD. USD is empty for a model without a known price.
 

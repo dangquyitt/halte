@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-test -z "${OPENAI_API_KEY:-}${ANTHROPIC_API_KEY:-}${CLAUDE_CODE_OAUTH_TOKEN:-}"
+if env | grep -q '=leaked-login$'; then exit 6; fi
 dir=${CODEX_HOME:-${CLAUDE_CONFIG_DIR:-}}
 if [ -z "$dir" ] && [ -f "$HOME/native-email" ]; then
   native=$(cat "$HOME/native-email")
@@ -23,6 +23,7 @@ case "$*" in
   login|"login --device-auth"|"auth login --claudeai")
     printf '%s|%s\n' "$*" "${BROWSER:-}" >> "$HOME/signin.log"
     test "$EMAIL" != cancel || exit 3
+    if [ "$EMAIL" = interrupt ]; then echo secret > "$dir/auth.json"; kill -INT 0; sleep 5; fi
     printf %s "$EMAIL" > "$dir/email" ;;
   app-server)
     read -r init

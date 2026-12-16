@@ -172,7 +172,18 @@ impl Accounts {
         claude_options: &[OsString],
     ) -> io::Result<Profile> {
         let _lock = self.store.lock()?;
-        let mut profile = self.register_login(method, claude_options)?;
+        #[cfg(unix)]
+        let hold = crate::interrupt::hold()?;
+        let registered = self.register_login(method, claude_options);
+        #[cfg(unix)]
+        let registered = registered.map_err(|error| {
+            if hold.received() {
+                io::Error::new(io::ErrorKind::Interrupted, "sign-in interrupted")
+            } else {
+                error
+            }
+        });
+        let mut profile = registered?;
         if !profile.is_default {
             self.store.select(&profile.id)?;
             profile.is_default = true;

@@ -88,6 +88,30 @@ impl Store {
         storage::save(&self.directory.join(&profile.id).join(".signed-out"), "")
     }
 
+    // The caller holds the provider lock, so no other sign-in is using these directories.
+    // Keep anything that could hold history, even without account metadata.
+    fn discard_unfinished_logins(&self) -> io::Result<()> {
+        for entry in fs::read_dir(&self.directory)? {
+            let entry = entry?;
+            let root = entry.path();
+            if !entry.file_name().to_str().is_some_and(is_id) || !entry.file_type()?.is_dir() {
+                continue;
+            }
+            let mut only_data = true;
+            for child in fs::read_dir(&root)? {
+                only_data &= child?.file_name() == "data";
+            }
+            let data = root.join("data");
+            let has_history = ["sessions", "archived_sessions", "projects", "history.jsonl"]
+                .iter()
+                .any(|name| data.join(name).symlink_metadata().is_ok());
+            if only_data && !has_history {
+                fs::remove_dir_all(root)?;
+            }
+        }
+        Ok(())
+    }
+
     // The CLI needs a permanent path before it knows the user's email.
     // Only a successful login publishes account.json for readers.
     pub fn create(&self, login: impl FnOnce(&Path) -> io::Result<String>) -> io::Result<Profile> {
@@ -97,6 +121,8 @@ impl Store {
                     && self.directory.symlink_metadata()?.is_dir() => {}
             result => result?,
         }
+        // A leftover directory must not block a new sign-in.
+        let _ = self.discard_unfinished_logins();
         let id = storage::new_id()?;
         let root = self.directory.join(&id);
         storage::private_dir(&root)?;
@@ -134,13 +160,17 @@ fn selected_id(active_file: &Path) -> io::Result<Option<String>> {
 }
 
 /// Profiles use a random 128-bit hexadecimal ID.
+fn is_id(name: &str) -> bool {
+    name.len() == 32 && name.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
 fn read_profile(
     directory: &Path,
     id: String,
     is_default: bool,
     state: ProfileState,
 ) -> io::Result<Option<Profile>> {
-    if id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
+    if !is_id(&id) {
         return Ok(None);
     }
     let root = directory.join(&id);
