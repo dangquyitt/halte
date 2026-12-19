@@ -2,7 +2,7 @@
 
 ## Session history
 
-Each managed account starts with private history. On Unix, [join a group](cli.md#session-history) to resume conversations across accounts of the same provider. Group data lives in `accounts/<provider>/groups/<name>/`. Anyone who joins a group can read its existing history. Groups organize local files and do not enforce OS access control.
+Each managed account starts with private history. Signing in again with an email whose earlier profile was signed out joins the group that profile used last. On Unix, [join a group](cli.md#session-history) to resume conversations across accounts of the same provider. Group data lives in `accounts/<provider>/groups/<name>/`. Anyone who joins a group can read its existing history. Groups organize local files and do not enforce OS access control.
 
 **Close running sessions before changing groups or resuming from another account.** At launch Halte points history links at the selected directory. Changing membership leaves all existing conversations in place. There is no migration or backup. Older versions used the native home for history. Those sessions remain available through the native CLI. If a real file or directory blocks a history link, Halte stops and shows its path.
 

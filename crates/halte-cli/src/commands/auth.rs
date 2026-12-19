@@ -36,7 +36,11 @@ pub(super) fn execute(
             };
             paths.ensure_directories()?;
             diagnostics::sign_in_link(provider, method);
-            let profile = accounts(provider).login(method)?;
+            let accounts = accounts(provider);
+            let profile = accounts.login(method)?;
+            if let Some(group) = accounts.history_group(&profile.id)? {
+                eprintln!("info: rejoined history group {group} from the earlier sign-in");
+            }
             writeln!(
                 out,
                 "{provider}\t{}\t{}\t{}",

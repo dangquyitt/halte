@@ -141,7 +141,8 @@ impl Accounts {
 
     /// Start the official login flow and save a new managed profile.
     ///
-    /// A successful login selects the new profile as default.
+    /// A successful login selects the new profile as default. A new profile for an email
+    /// that was signed out before joins the history group it last used.
     ///
     /// # Errors
     ///
@@ -168,9 +169,30 @@ impl Accounts {
             {
                 return Err(AccountError::Duplicate.into());
             }
+            if let Some(group) = self.earlier_group(&email)? {
+                crate::storage::save(&path.with_file_name("history-group"), &group)?;
+            }
             Ok(email)
         })?;
         Ok((profile, lock))
+    }
+
+    /// Return the history group of the last signed-out profile with this email, so that
+    /// signing in again keeps resuming the same conversations.
+    fn earlier_group(&self, email: &str) -> io::Result<Option<String>> {
+        let mut latest = None;
+        for (profile, group) in self.profiles_with_groups(ProfileState::SignedOut)? {
+            let Some(group) = group else { continue };
+            if !profile.email.eq_ignore_ascii_case(email) {
+                continue;
+            }
+            let marker = self.store.root().join(&profile.id).join(".signed-out");
+            let signed_out = std::fs::metadata(marker)?.modified()?;
+            if latest.as_ref().is_none_or(|(time, _)| signed_out > *time) {
+                latest = Some((signed_out, group));
+            }
+        }
+        Ok(latest.map(|(_, group)| group))
     }
 
     /// Run a subscription login in a new home and select it after identity checks.
