@@ -356,3 +356,64 @@ fn launches_continue_while_another_sign_in_waits() {
     assert_eq!(current.stdout, b"slow@example.com\n");
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn signing_in_again_keeps_the_history_group() {
+    let root = std::env::current_dir()
+        .unwrap()
+        .join(format!("../../target/relogin-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join("claude");
+    fs::write(&path, include_str!("fixtures/provider.sh")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    let run = |args: &[&str], email: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_halte"))
+            .env_clear()
+            .env("HOME", &root)
+            .env("PATH", format!("{}:/usr/bin:/bin", root.display()))
+            .env("EMAIL", email)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        (
+            String::from_utf8(out.stdout).unwrap(),
+            String::from_utf8(out.stderr).unwrap(),
+        )
+    };
+    let login = ["auth", "login", "claude"];
+    for email in ["a@example.com", "b@example.com", "c@example.com"] {
+        run(&login, email);
+    }
+    run(&["group", "claude", "a@example.com", "work"], "");
+    run(&["group", "claude", "b@example.com", "work"], "");
+    for email in ["a@example.com", "b@example.com", "c@example.com"] {
+        run(&["auth", "logout", "claude", email], "");
+    }
+    // An older sign-out in another group must not win over the latest one.
+    run(&login, "a@example.com");
+    run(&["group", "claude", "a@example.com", "home"], "");
+    run(&["auth", "logout", "claude", "a@example.com"], "");
+
+    let (_, note) = run(&login, "a@example.com");
+    assert!(note.contains("rejoined history group home"), "{note}");
+    let (_, note) = run(&login, "b@example.com");
+    assert!(note.contains("rejoined history group work"), "{note}");
+    let (_, note) = run(&login, "c@example.com");
+    assert!(!note.contains("rejoined"), "{note}");
+    let groups = run(&["group", "claude"], "").0;
+    let active: Vec<_> = groups
+        .lines()
+        .filter(|line| !line.ends_with("signed-out"))
+        .collect();
+    assert_eq!(
+        active,
+        [
+            "claude\tIsolated\tc@example.com\ttrue",
+            "claude\thome\ta@example.com\tfalse",
+            "claude\twork\tb@example.com\tfalse",
+        ]
+    );
+    fs::remove_dir_all(root).unwrap();
+}

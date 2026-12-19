@@ -22,6 +22,22 @@ fn storage_ready(path: &Path) -> io::Result<()> {
     Err(io::Error::other("no accessible parent directory"))
 }
 
+#[derive(Default)]
+struct Checks(Vec<(Level, String, String)>);
+
+impl Checks {
+    fn add(&mut self, name: &str, result: Result<String, impl ToString>) {
+        self.0.push(match result {
+            Ok(detail) => (Level::Ok, name.to_owned(), detail),
+            Err(err) => (Level::Error, name.to_owned(), err.to_string()),
+        });
+    }
+
+    fn ok(&self) -> bool {
+        self.0.iter().all(|(level, ..)| matches!(level, Level::Ok))
+    }
+}
+
 pub(super) fn execute(
     filter: Option<Provider>,
     paths: &AppPaths,
@@ -49,82 +65,52 @@ pub(super) fn execute(
         }
         return Ok(());
     }
-    let mut checks = Vec::new();
-    let mut ok = true;
-    checks.push((
-        Level::Ok,
-        "halte".into(),
-        env::current_exe()?.display().to_string(),
-    ));
+    let mut checks = Checks::default();
+    checks.add(
+        "halte",
+        Ok::<_, io::Error>(env::current_exe()?.display().to_string()),
+    );
     for path in [
         paths.accounts(),
         paths.active(),
         paths.config.clone(),
         paths.cache.clone(),
     ] {
-        match storage_ready(&path) {
-            Ok(()) => checks.push((Level::Ok, "storage".to_owned(), path.display().to_string())),
-            Err(err) => {
-                ok = false;
-                checks.push((
-                    Level::Error,
-                    "storage".to_owned(),
-                    format!("{} ({err})", path.display()),
-                ));
-            }
-        }
+        let shown = path.display();
+        let result = storage_ready(&path)
+            .map(|()| shown.to_string())
+            .map_err(|err| format!("{shown} ({err})"));
+        checks.add("storage", result);
     }
     for provider in Provider::ALL {
         if filter.is_some_and(|selected| selected != provider) {
             continue;
         }
-        match provider.executable() {
-            Ok(path) => checks.push((Level::Ok, provider.to_string(), path.display().to_string())),
-            Err(err) => {
-                ok = false;
-                checks.push((Level::Error, provider.to_string(), err.to_string()));
-            }
-        }
+        let executable = provider.executable().map(|path| path.display().to_string());
+        checks.add(provider.as_str(), executable);
         #[cfg(unix)]
-        match integration(provider) {
-            Ok(path) => checks.push((
-                Level::Ok,
-                format!("{provider} integration"),
-                path.display().to_string(),
-            )),
-            Err(e) => {
-                ok = false;
-                checks.push((
-                    Level::Error,
-                    format!("{provider} integration"),
-                    e.to_string(),
-                ));
-            }
-        }
-        let accounts = Accounts::new(paths, provider);
-        match accounts.check_storage() {
-            Ok(()) => checks.push((
-                Level::Ok,
-                format!("{provider} profiles"),
-                "local data readable".to_owned(),
-            )),
-            Err(err) => {
-                ok = false;
-                checks.push((
-                    Level::Error,
-                    format!("{provider} profiles"),
-                    err.to_string(),
-                ));
-            }
-        }
+        checks.add(
+            &format!("{provider} integration"),
+            integration(provider).map(|path| path.display().to_string()),
+        );
+        let storage = Accounts::new(paths, provider).check_storage();
+        checks.add(
+            &format!("{provider} profiles"),
+            storage.map(|()| "local data readable".to_owned()),
+        );
     }
+    let ok = checks.ok();
+    let checks = checks.0;
     if json {
-        let rows:Vec<_>=checks.iter().map(|(level,name,detail)| serde_json::json!({"name":name,"ok":matches!(level,Level::Ok),"detail":detail})).collect();
-        writeln!(
-            out,
-            "{}",
-            serde_json::json!({"ok":ok,"paths":std::collections::BTreeMap::from(dirs),"checks":rows})
-        )?;
+        let rows: Vec<_> = checks
+            .iter()
+            .map(|(level, name, detail)| {
+                serde_json::json!({"name": name, "ok": matches!(level, Level::Ok), "detail": detail})
+            })
+            .collect();
+        let paths = std::collections::BTreeMap::from(dirs);
+        let report = serde_json::json!({"ok": ok, "paths": paths, "checks": rows});
+        writeln!(out, "{report}")?;
     } else if look.pretty {
         pretty::checks(out, look, &checks)?;
     } else {
