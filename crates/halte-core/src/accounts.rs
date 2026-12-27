@@ -259,8 +259,7 @@ impl Accounts {
     /// Automatic switching can save a new default for default and shim launches.
     /// Explicit selections leave the saved default unchanged.
     ///
-    /// In a group, `claude --resume` and `--continue` continue sessions other
-    /// members started without asking. `codex resume --last` resumes the group's
+    /// In a Codex history group, `codex resume --last` resumes the group's
     /// latest session in this directory, and a bare `codex resume` calls `pick`
     /// with the group's sessions and whether they span every directory. Pass a
     /// `pick` that returns [`Choice::Native`](crate::resume::Choice::Native) to keep
@@ -280,7 +279,7 @@ impl Accounts {
         if matches!(args.first().and_then(|s| s.to_str()), Some("update"))
             || (self.provider == Provider::Claude && args.first().is_some_and(|s| s == "upgrade"))
         {
-            return self.provider.launch(None, args, &[]);
+            return self.provider.launch(None, args);
         }
         let prepared = match target {
             Launch::Default | Launch::Shim => self.launch_data(args)?,
@@ -289,21 +288,16 @@ impl Accounts {
                 self.prepare_profile(&profile, false)?
             }
         };
-        let Some(group) = &prepared.group else {
-            return self.provider.launch(Some(&prepared.data), args, &[]);
+        let group = prepared
+            .group
+            .as_ref()
+            .filter(|_| self.provider == Provider::Codex);
+        let Some(group) = group else {
+            return self.provider.launch(Some(&prepared.data), args);
         };
-        match self.provider {
-            Provider::Claude => self.provider.launch(
-                Some(&prepared.data),
-                &crate::resume::claude_args(args),
-                &[crate::resume::CLAUDE_ACCOUNT_DIALOG],
-            ),
-            Provider::Codex => {
-                match crate::resume::codex_args(&prepared.data, group, args, pick)? {
-                    Some(args) => self.provider.launch(Some(&prepared.data), &args, &[]),
-                    None => Ok(()),
-                }
-            }
+        match crate::resume::codex_args(&prepared.data, group, args, pick)? {
+            Some(args) => self.provider.launch(Some(&prepared.data), &args),
+            None => Ok(()),
         }
     }
 

@@ -1,9 +1,7 @@
-//! Resume sessions from every member of a history group.
+//! Resume Codex sessions from every member of a history group.
 //!
-//! Claude Code lists every transcript in the shared `projects/` folder but asks
-//! before continuing a session another account started. Grouped launches set
-//! `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG` and add `--allow-account-switch` to print
-//! mode so the session continues in place.
+//! Claude Code needs no help: it lists every transcript in the shared
+//! `projects/` folder and asks before continuing one another account started.
 //!
 //! Codex hides sessions another account started from `codex resume` and `--last`,
 //! but resumes any session named by ID. For grouped launches Halte lists the
@@ -14,10 +12,6 @@ use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// Environment that lets Claude Code continue another account's session without asking.
-pub(crate) const CLAUDE_ACCOUNT_DIALOG: (&str, &str) = ("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG", "1");
-
-const CLAUDE_ACCOUNT_SWITCH: &str = "--allow-account-switch";
 const LATEST_CANDIDATES: u32 = 5;
 const PICKER_SIZE: u32 = 50;
 
@@ -139,28 +133,6 @@ pub(crate) fn codex_resume_args(id: &str, rest: &[OsString]) -> Vec<OsString> {
     let mut args = vec![OsString::from("resume"), OsString::from(id)];
     args.extend(rest.iter().cloned());
     args
-}
-
-/// Add `--allow-account-switch` to print-mode resumes that lack it.
-pub(crate) fn claude_args(args: &[OsString]) -> Vec<OsString> {
-    let options = args.iter().take_while(|arg| *arg != "--");
-    let mut print = false;
-    let mut resume = false;
-    for arg in options {
-        match arg.to_str() {
-            Some("-p" | "--print") => print = true,
-            Some("-r" | "--resume" | "-c" | "--continue") => resume = true,
-            Some(flag) if flag.starts_with("--resume=") => resume = true,
-            Some(CLAUDE_ACCOUNT_SWITCH) => return args.to_vec(),
-            _ => {}
-        }
-    }
-    let mut out = Vec::with_capacity(args.len() + 1);
-    if print && resume {
-        out.push(OsString::from(CLAUDE_ACCOUNT_SWITCH));
-    }
-    out.extend(args.iter().cloned());
-    out
 }
 
 fn cwd_filter(cwd: &Path) -> Vec<String> {
@@ -460,38 +432,6 @@ mod tests {
             codex_resume_args("019abc", &args(&["-m", "gpt", "go on"])),
             args(&["resume", "019abc", "-m", "gpt", "go on"])
         );
-    }
-
-    #[test]
-    fn claude_print_resumes_allow_account_switch() {
-        let cases: &[(&str, &[&str], &[&str])] = &[
-            (
-                "print resume",
-                &["-p", "--resume", "abc", "hi"],
-                &["--allow-account-switch", "-p", "--resume", "abc", "hi"],
-            ),
-            (
-                "print continue",
-                &["--print", "-c"],
-                &["--allow-account-switch", "--print", "-c"],
-            ),
-            (
-                "resume with equals",
-                &["-p", "--resume=abc"],
-                &["--allow-account-switch", "-p", "--resume=abc"],
-            ),
-            ("interactive resume", &["--resume"], &["--resume"]),
-            ("print without resume", &["-p", "hi"], &["-p", "hi"]),
-            (
-                "already allowed",
-                &["--allow-account-switch", "-p", "-c"],
-                &["--allow-account-switch", "-p", "-c"],
-            ),
-            ("after separator", &["--", "-p", "-c"], &["--", "-p", "-c"]),
-        ];
-        for (name, input, expected) in cases {
-            assert_eq!(claude_args(&args(input)), args(expected), "{name}");
-        }
     }
 
     #[test]

@@ -81,7 +81,6 @@ for p in codex claude; do
     halte group "$p" a@example.com temp
     if halte group rename "$p" team temp; then exit 12; fi
     halte group "$p" a@example.com --leave
-    if [ "$p" = claude ]; then test "$(halte --account a@example.com claude dialog)" = unset; fi
     if halte group delete "$p" temp </dev/null; then exit 13; fi
     halte group "$p" | grep -q temp
     halte group delete "$p" temp --yes
@@ -110,8 +109,7 @@ test "$(halte codex resume --last -m gpt-5)" = "resumed group-thread:b@example.c
 test "$(halte codex resume --last -C /tmp)" = unchanged
 test "$(halte codex resume own-thread)" = "resumed own-thread:b@example.com"
 rm "$HOME/group-thread"
-test "$(halte claude dialog)" = 1
-test "$(halte claude -p -c)" = allowed
+test "$(halte claude dialog)" = unset
 test "$(halte claude)" = b@example.com
 halte claude report 25
 halte --account=a@example.com claude report 40 | grep -q '40% used'

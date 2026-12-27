@@ -22,17 +22,18 @@ On Unix, configure [Codex](https://developers.openai.com/codex/config-basic/) in
 
 ### Resume within a group
 
-Grouped launches, including the `codex` and `claude` shims, resume sessions any member started. Halte leaves transcripts unchanged.
+Members of a group see each other's sessions. Halte leaves transcripts unchanged.
 
-| Command | What Halte does |
+| Command | What happens |
 | --- | --- |
-| `claude --resume`, `claude --continue` | Sets `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`, so Claude Code continues the session on the current account instead of asking |
-| `claude -p --resume`, `claude -p --continue` | Also adds `--allow-account-switch` |
-| `codex resume --last` | Finds the group's latest session in this folder (`--all` for every folder) and runs `codex resume <id>` |
-| `codex resume` | Lists the group's sessions in this folder (`--all` for every folder), then runs `codex resume <id>` for the one you pick |
-| `codex resume <id>` | Passes it to Codex unchanged |
+| `claude --resume`, `claude --continue` | Claude Code lists every member's sessions. For a session another account started, it asks first and offers **Copy to <account> and continue** |
+| `codex resume <id>` | Codex resumes any session in the group by ID |
+| `codex resume --last` | Halte finds the group's latest session in this folder (`--all` for every folder) and runs `codex resume <id>` |
+| `codex resume` | Halte lists the group's sessions in this folder (`--all` for every folder), then runs `codex resume <id>` for the one you pick |
 
-Codex only lists sessions the current account started, so Halte asks `codex app-server` for the group's sessions with `thread/list` and `currentAccountOnly: false`. Resuming by ID works across accounts. If the list fails, Halte runs the Codex command unchanged. `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG` appears in the Claude Code changelog but not yet in its environment reference. Thinking from another organization's session is dropped when Claude Code continues it.
+Codex only lists sessions the current ChatGPT account started, so Halte asks `codex app-server` for the group's sessions with `thread/list` and `currentAccountOnly: false`. Halte's picker uses the Codex picker's keys: type to search, Enter resumes, Esc clears the search or starts a new session, and Ctrl-C quits.
+
+Halte runs the Codex command unchanged when the list fails or finds nothing, without a terminal, and with options that change where sessions come from, such as `--remote`, `--cd`, `--profile` or `--include-non-interactive`.
 
 ## Credentials
 

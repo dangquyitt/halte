@@ -193,14 +193,8 @@ impl Provider {
         self.authenticate(data, "logout", args, &[])
     }
 
-    pub(crate) fn launch(
-        self,
-        data: Option<&Path>,
-        args: &[OsString],
-        env: &[(&str, &str)],
-    ) -> io::Result<()> {
+    pub(crate) fn launch(self, data: Option<&Path>, args: &[OsString]) -> io::Result<()> {
         let mut cmd = self.command(data).map_err(LaunchError::wrap)?;
-        cmd.envs(env.iter().copied());
         if let Some(data) = data {
             cmd.env("HALTE_PROFILE_DIR", data);
             if self == Provider::Codex && data.join("sessions").is_symlink() {

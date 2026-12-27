@@ -82,7 +82,6 @@ case "$*" in
   "resume "*) printf 'resumed %s:' "$2"; cat "$dir/email";;
   resume) printf codex-picker;;
   dialog) printf %s "${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG:-unset}";;
-  "--allow-account-switch -p -c") printf allowed;;
   "--continue") cat "$dir/projects/chat" "$dir/email";;
   "report "*) printf '{"rate_limits":{"five_hour":{"used_percentage":%s}}}' "$2" | halte quota claude --record;;
   "") cat "$dir/email";;
