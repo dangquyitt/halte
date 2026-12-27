@@ -172,6 +172,13 @@ halte setup
 halte doctor
 for p in codex claude; do test "$("$p")" = work@example.com; done
 
+mkdir -p "$HOME/Cellar/3/bin"
+cp "$HOME/Cellar/2/bin/halte" "$HOME/Cellar/3/bin/halte"
+"$HOME/Cellar/3/bin/halte" setup
+for p in codex claude; do
+    test "$(readlink "$HOME/.halte/shims/$p")" = "$HOME/Cellar/3/bin/halte"
+done
+
 ln -sf "$HOME/codex" "$HOME/.halte/shims/codex"
 if halte setup; then exit 1; fi
 test "$(readlink "$HOME/.halte/shims/codex")" = "$HOME/codex"

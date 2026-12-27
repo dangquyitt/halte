@@ -22,9 +22,10 @@ mod unix {
             .unwrap_or_else(|| exe.to_owned())
     }
 
+    // A package manager can keep the previous version installed while the new one
+    // runs setup, so a link to any `halte` executable belongs to Halte.
     fn is_replaceable(link: &Path, target: &Path, exe: &Path) -> bool {
-        link.canonicalize().is_ok_and(|real| real == exe)
-            || (target.ends_with("halte") && matches!(link.try_exists(), Ok(false)))
+        link.canonicalize().is_ok_and(|real| real == exe) || target.ends_with("halte")
     }
 
     fn replace_link(target: &Path, path: &Path) -> io::Result<()> {
