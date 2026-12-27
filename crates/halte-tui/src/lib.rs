@@ -1,9 +1,12 @@
-//! Full-screen terminal interface for choosing and managing accounts.
+//! Full-screen terminal interface for choosing and managing accounts, and for
+//! picking a Codex session from a history group with [`pick_session`].
 mod app;
+mod sessions;
 mod spending;
 mod view;
 
 pub use app::{Account, Outcome, Screen};
+pub use sessions::pick_session;
 
 use app::{App, Effect, Level, Quota, Recorded, Section, Usage};
 use halte_core::accounts::{Accounts, ProfileState};

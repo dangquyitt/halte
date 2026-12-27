@@ -14,7 +14,7 @@ use halte_core::paths::AppPaths;
 use halte_core::provider::Provider;
 use halte_core::usage::{Grouping, Period};
 use std::ffi::OsString;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 
 pub fn required<T>(value: Option<T>, usage: &str) -> io::Result<T> {
     value.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, usage.to_owned()))
@@ -151,7 +151,13 @@ pub fn launch(provider: Provider, target: Launch<'_>, args: &[OsString]) -> io::
         };
         return auth::logout(&accounts, provider, selector);
     }
-    accounts.launch(target, args)
+    accounts.launch_picking(target, args, |sessions, everywhere| {
+        if io::stdin().is_terminal() && io::stderr().is_terminal() {
+            halte_tui::pick_session(sessions, everywhere)
+        } else {
+            Ok(sessions.first().map(|session| session.id.clone()))
+        }
+    })
 }
 
 fn subscription_login(provider: Provider, args: &[OsString]) -> Option<(SignIn, &[OsString])> {

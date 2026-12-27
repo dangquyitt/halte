@@ -118,8 +118,7 @@ impl Accounts {
         profile: &crate::Profile,
         data: &Path,
         follow_default: bool,
-        scan: bool,
-    ) -> io::Result<()> {
+    ) -> io::Result<Option<PathBuf>> {
         // Concurrent terminals may both need to initialize shared links.
         // Bound the wait because removal holds this lock while it asks for confirmation.
         let _lock = self
@@ -144,17 +143,10 @@ impl Accounts {
         };
         crate::paths::private_tree(&history)?;
         self.link_paths(data, &history)?;
-        if scan && group.is_some() && self.provider == Provider::Codex {
-            crate::sessions::share(&history);
-        }
-        Ok(())
+        Ok(group.map(|_| history))
     }
 
-    pub(crate) fn launch_data(
-        &self,
-        args: &[std::ffi::OsString],
-        scan: bool,
-    ) -> io::Result<PathBuf> {
+    pub(crate) fn launch_data(&self, args: &[std::ffi::OsString]) -> io::Result<Prepared> {
         let mut profile = self
             .current()?
             .ok_or(crate::error::AccountError::NoSelection)?;
@@ -172,18 +164,30 @@ impl Accounts {
         if conversation && self.auto_enabled()? {
             profile = self.choose_available(profile)?;
         }
-        self.prepare_profile(&profile, true, scan)
+        self.prepare_profile(&profile, true)
     }
 
     pub(crate) fn prepare_profile(
         &self,
         profile: &crate::Profile,
         follow_default: bool,
-        scan: bool,
-    ) -> io::Result<PathBuf> {
+    ) -> io::Result<Prepared> {
         let data = self.store.data_dir(profile)?;
         #[cfg(unix)]
-        self.prepare_links(profile, &data, follow_default, scan)?;
-        Ok(data)
+        let group = self.prepare_links(profile, &data, follow_default)?;
+        #[cfg(not(unix))]
+        let group = {
+            let _ = follow_default;
+            None
+        };
+        Ok(Prepared { data, group })
     }
+}
+
+/// A profile ready to launch.
+pub(crate) struct Prepared {
+    /// The provider home for this profile.
+    pub data: PathBuf,
+    /// The shared history directory when the profile belongs to a group.
+    pub group: Option<PathBuf>,
 }

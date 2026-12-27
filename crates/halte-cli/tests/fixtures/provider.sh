@@ -35,6 +35,16 @@ case "$*" in
     read -r initialized
     read -r account
     echo '{"method":"notice"}'
+    case "$account" in
+      *thread/list*)
+        case "$account" in *'"currentAccountOnly":false'*) ;; *) exit 4;; esac
+        if [ -f "$HOME/group-thread" ]; then
+          printf '{"id":2,"result":{"data":[{"id":"%s","preview":"p","cwd":"/w","updatedAt":1}]}}\n' "$(cat "$HOME/group-thread")"
+        else
+          echo '{"id":2,"result":{"data":[]}}'
+        fi
+        exit 0 ;;
+    esac
     if [ "$EMAIL" = expired ]; then
       echo '{"id":2,"result":{"account":null}}'
       exit 0
@@ -68,6 +78,9 @@ case "$*" in
     fi ;;
   config) cat "$dir/config.toml";;
   "resume --last") cat "$dir/sessions/chat" "$dir/email";;
+  "resume "*) printf 'resumed %s:' "$2"; cat "$dir/email";;
+  dialog) printf %s "${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG:-unset}";;
+  "--allow-account-switch -p -c") printf allowed;;
   "--continue") cat "$dir/projects/chat" "$dir/email";;
   "report "*) printf '{"rate_limits":{"five_hour":{"used_percentage":%s}}}' "$2" | halte quota claude --record;;
   "") cat "$dir/email";;

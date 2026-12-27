@@ -20,11 +20,19 @@ On Unix, configure [Codex](https://developers.openai.com/codex/config-basic/) in
 - **Claude user MCP servers** sync individually by name from the top-level `mcpServers` in [`~/.claude.json`](https://code.claude.com/docs/en/mcp). Halte leaves the profile's other metadata alone. Server definitions include any embedded headers or environment values. Only put credentials intended for all profiles in shared configuration.
 - **Shared directories use symlinks.** When the profile already has a directory, Halte links missing entries and keeps existing ones. Edits inside linked tools, rules and hook scripts affect the original files. A hook script still needs a hook definition in the CLI settings.
 
-### Codex group resume
+### Resume within a group
 
-For explicit grouped Codex launches through the picker or `halte codex`, Halte changes `"account_scoped":true` to `false` in the group's rollout metadata so group members can resume the session. This relies on undocumented Codex behavior. Isolated and shim launches skip this rewrite.
+Grouped launches, including the `codex` and `claude` shims, resume sessions any member started. Halte leaves transcripts unchanged.
 
-Halte tracks scans in the group's `.halte-scan` file and replaces changed transcripts through temporary copies with the same permissions. A Codex process that still has a replaced file open may lose subsequent writes.
+| Command | What Halte does |
+| --- | --- |
+| `claude --resume`, `claude --continue` | Sets `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`, so Claude Code continues the session on the current account instead of asking |
+| `claude -p --resume`, `claude -p --continue` | Also adds `--allow-account-switch` |
+| `codex resume --last` | Finds the group's latest session in this folder (`--all` for every folder) and runs `codex resume <id>` |
+| `codex resume` | Lists the group's sessions in this folder (`--all` for every folder), then runs `codex resume <id>` for the one you pick |
+| `codex resume <id>` | Passes it to Codex unchanged |
+
+Codex only lists sessions the current account started, so Halte asks `codex app-server` for the group's sessions with `thread/list` and `currentAccountOnly: false`. Resuming by ID works across accounts. If the list fails, Halte runs the Codex command unchanged. `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG` appears in the Claude Code changelog but not yet in its environment reference. Thinking from another organization's session is dropped when Claude Code continues it.
 
 ## Credentials
 

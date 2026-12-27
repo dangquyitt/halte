@@ -81,6 +81,7 @@ for p in codex claude; do
     halte group "$p" a@example.com temp
     if halte group rename "$p" team temp; then exit 12; fi
     halte group "$p" a@example.com --leave
+    if [ "$p" = claude ]; then test "$(halte --account a@example.com claude dialog)" = unset; fi
     if halte group delete "$p" temp </dev/null; then exit 13; fi
     halte group "$p" | grep -q temp
     halte group delete "$p" temp --yes
@@ -101,19 +102,14 @@ test "$(cat "$HOME/second")" = "prior chat:b@example.com"
 test "$(halte codex resume --last)" = "prior chat:b@example.com"
 test "$(halte claude --continue)" = "prior chat:b@example.com"
 test "$(halte --account a@example.com claude --continue)" = "prior chat:a@example.com"
-mkdir -p "$codex_group/sessions/2026/12/13"
-session="$codex_group/sessions/2026/12/13/rollout-a.jsonl"
-printf '%s\n' '{"type":"session_meta","payload":{"id":"a","account_scoped":true,"creator_user_id":"user-a"}}' '{"type":"event"}' > "$session"
-touch -t 202601010000 "$session"
-rm -f "$codex_group/.halte-scan"
-cp "$session" "$HOME/.codex/sessions/native.jsonl"
-fresh_session="$codex_group/sessions/2026/12/13/rollout-b.jsonl"
-cp "$session" "$fresh_session"
-test "$(halte codex)" = b@example.com
-grep -q '"account_scoped":true' "$HOME/.codex/sessions/native.jsonl"
-test "$(head -1 "$session")" = '{"type":"session_meta","payload":{"id":"a","account_scoped":false,"creator_user_id":"user-a"}}'
-test "$(sed -n 2p "$session")" = '{"type":"event"}'
-grep -q '"account_scoped":false' "$fresh_session"
+echo group-thread > "$HOME/group-thread"
+test "$(halte codex resume --last)" = "resumed group-thread:b@example.com"
+test "$(halte --account a@example.com codex resume --last --all)" = "resumed group-thread:a@example.com"
+test "$(halte codex resume)" = "resumed group-thread:b@example.com"
+test "$(halte codex resume own-thread)" = "resumed own-thread:b@example.com"
+rm "$HOME/group-thread"
+test "$(halte claude dialog)" = 1
+test "$(halte claude -p -c)" = allowed
 test "$(halte claude)" = b@example.com
 halte claude report 25
 halte --account=a@example.com claude report 40 | grep -q '40% used'
