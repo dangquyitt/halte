@@ -29,21 +29,19 @@ Local Codex sessions use `--no-daemon` so a shared server cannot reuse an earlie
 
 Run `halte setup` on Unix. It creates two symlinks in `~/.halte/shims` by default, pointing to the `halte` command on your PATH, so they keep working after a package manager upgrades Halte. Run setup again if `halte doctor` reports an incorrect link. It adds a marked PATH block to the startup file for zsh, bash, sh or fish. For bash that is `.bashrc`, or on macOS the first of `.bash_profile`, `.bash_login` and `.profile` that exists. Repeating setup maintains one block. Open a new terminal and run `halte doctor`. Use `command -v codex` and `command -v claude` to check which executables your shell finds first. Aliases, shell functions, absolute paths and IDEs with a different PATH can bypass the shims.
 
-**Space** and `halte use` save a profile ID locally. Each shim reads the current selection, prepares the profile environment and forwards arguments to the original CLI. Running sessions keep their existing environment.
+`halte use` saves a profile ID locally. Each shim reads the current selection, prepares the profile environment and forwards arguments to the original CLI. Running sessions keep their existing environment.
 
 Halte resolves the provider executable on each launch. After a Homebrew upgrade, reopen the CLI and run `halte doctor` if the command path changed. `codex update`, `claude update` and `claude upgrade` go directly to the provider without preparing a managed profile.
 
 Interactive setup offers sign-in for each installed provider without a managed profile. Halte can display the original CLI email during setup. It leaves that login alone. Answer **y** to create a separate managed profile, or press Enter to skip. Non-interactive setup prints a sign-in command and never opens a login flow.
 
-With shims on PATH, `codex login`, `codex login --device-auth`, `claude auth login` and the alias `claude login` sign in to a fresh profile. Halte verifies the email and selects the new account. A failed, cancelled or duplicate login leaves the previous selection intact and its files are removed. Accounts that are already signed in keep launching while a login waits for the browser. Switch to an existing email with `halte use <provider> <email>`. Refresh an already open picker with **r**.
+With shims on PATH, `codex login`, `codex login --device-auth`, `claude auth login` and the alias `claude login` sign in to a fresh profile. Halte verifies the email and selects the new account. A failed, cancelled or duplicate login leaves the previous selection intact and its files are removed. Accounts that are already signed in keep launching while a login waits for the browser. Switch to an existing email with `halte use <provider> <email>`.
 
 This integration covers subscription sign-ins. API keys, Claude Console, in-session slash commands and direct executable paths bypass it. Through the shims, `codex logout` and `claude auth logout` update Halte just like `halte auth logout`. A failed logout keeps the saved selection.
 
 ## Session history
 
-Managed profiles start **isolated**. On Unix, give accounts under the same provider the same group name to resume each other's local sessions. Press **g** on a managed account in the home screen. Use ↑/↓ to choose **Isolated**, an existing group or **Create new group**. Press **Space** or **Enter** to confirm or **Esc** to go back. The dot marks the current choice. The group picker counts all members. Home shows only signed-in members for auto-switch.
-
-Highlight a group and press **r** to edit its name, then **Space** or **Enter** to save or **Esc** to cancel. Renaming preserves members and history. **D** or **Delete** asks to permanently erase an empty group and its history. Press **y** to confirm. Move every member out first. Use **s** on Home to show signed-out profiles, then **g** → **Isolated** to detach them. For scripts, use their ID from `halte auth list --signed-out --ids` with `--leave`. The delete command accepts `--yes` to skip confirmation. It always checks membership.
+Managed profiles start **isolated**. On Unix, give accounts under the same provider the same group name to resume each other's local sessions. `halte group <provider> <email-or-id> <name>` joins a group and `--leave` returns to isolated history. `halte group rename` keeps members and history. `halte group delete` permanently erases an empty group and its history after confirmation. It accepts `--yes` and always checks membership. To detach a signed-out profile, find its ID with `halte auth list --signed-out --ids` and pass it with `--leave`.
 
 Close sessions before changing groups. The change takes effect at the next launch. Use 1–32 lowercase ASCII letters, digits, underscores or hyphens. An email or profile ID selects the account.
 
@@ -65,33 +63,9 @@ The first two commands list groups, including empty ones and signed-out members.
 
 Use `halte auth list` for all active profiles and `halte current` for defaults. Piped output lists the saved default per provider as TSV. For one provider it prints the email or `unselected`. An old Native selection is treated as unselected. Use `halte use <provider>` to choose a profile or `halte auth login <provider>` to create one.
 
-## Interactive screen
+## Pickers
 
-Run `halte` in a terminal. The cursor (`▸`) and saved default (`●`) can point to different accounts. Each provider starts on its default when available. The quota heading follows the highlighted account. Halte shows cached usage and starts a background check immediately on open or manual refresh (`r`). When you move between accounts, Halte waits about 400 ms before checking the highlighted account. Moving the cursor leaves your saved default unchanged.
-
-| Key | Action |
-|---|---|
-| ↑/↓ or k/j | Move within the current provider, wrapping at either end |
-| Tab / Shift+Tab or → / ← | Switch to the next / previous provider and restore its highlighted row |
-| Enter | Launch the highlighted account once without auto-switching. On a signed-out or new account row, open sign-in. In dedicated pickers, perform the screen’s action |
-| Space | Save the highlighted account for future launches and stay in the picker |
-| a | Add an account: choose a browser on this computer or a link for someone else, then return to the new account in the picker |
-| o | Sign out after confirmation (y/N) and return to the picker |
-| D or Delete | Remove a saved Halte profile (asks y/N) |
-| s | Show or hide signed-out profiles |
-| t | Toggle auto-switch for the highlighted provider. Only accounts in the same group can switch |
-| u | Open the usage table by day, week or month |
-| g | Manage history groups. **Space** or **Enter** selects, **r** renames and **D** deletes an empty group |
-| r | Refresh accounts and usage. Repeated requests are limited to once every five seconds and provider cache and backoff rules still apply |
-| ? | Show all keys |
-| Esc | Close the key list, cancel, or quit |
-| q | Quit |
-| Ctrl+C | Interrupt Halte and return exit code 130 |
-
-
-Signing in from Home highlights the account reported by the provider. Press **Enter** to launch it. The dedicated `halte auth login` and `halte auth logout` pickers finish after authentication or logout.
-
-Run `halte use codex` for a dedicated picker where **Enter** saves and closes. Use `halte use` to choose the provider too. Incomplete commands such as `halte auth login`, `halte auth logout` and `halte auth remove codex` open the corresponding action in a terminal.
+Incomplete commands open a picker in a terminal: `halte use`, `halte use codex`, `halte auth login`, `halte auth logout` and `halte auth remove codex`. The `halte use` picker saves with **Enter** and closes. The login and logout pickers finish after authentication or logout. Run `halte` for the full interactive screen described in the [README](../README.md#getting-started).
 
 ## Manage logins
 
@@ -168,13 +142,9 @@ Usage includes the original CLI, every managed profile and every history group, 
 
 Narrow terminals show short counts such as `13.8M` and then leave out columns. `--json` always has exact counts, with the rows under `details`, and counts files and folders it cannot read in `unreadable_files`. Other reports show a note when totals are incomplete. Piped output is tab-separated provider, date, model, input, output, cache write, cache read, total tokens and USD. USD is empty for a model without a known price.
 
-In the interactive screen, the bottom edge of each provider card shows the total for today. It updates every minute and on **r**. The `~` marks an estimate, and models without a known price are left out of it.
-
-Press **u** to open the full table, with the latest date first. **tab** switches between days, weeks and months, and **←→** between providers. Scroll with **↑↓**, **PgUp**, **PgDn**, **Home** and **End** while the column names and the total stay in place. The table keeps its size in every view. **esc** returns to the accounts.
-
 ## Quota and automatic switching
 
-`halte quota [provider] [--json]` reports usage for the selected managed profile. Reset times are Unix seconds. Codex reads limits through its app server. The interactive screen shows the last reading immediately and refreshes it in the background.
+`halte quota [provider] [--json]` reports usage for the selected managed profile. Reset times are Unix seconds. Codex reads limits through its app server.
 
 ### Claude usage
 
