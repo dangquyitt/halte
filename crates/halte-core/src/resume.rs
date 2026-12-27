@@ -3,11 +3,13 @@
 //! Claude Code needs no help: it lists every transcript in the shared
 //! `projects/` folder and asks before continuing one another account started.
 //!
-//! Codex hides sessions another account started from `codex resume` and `--last`,
-//! but resumes any session named by ID. For grouped launches Halte lists the
-//! group's sessions through the app server's `thread/list` request with
-//! `currentAccountOnly: false` and passes the chosen ID to `codex resume`.
+//! Codex hides sessions another ChatGPT account started from `codex resume` and
+//! `--last`, but resumes any session named by ID. For grouped launches Halte asks
+//! the app server's `thread/list` for the group's sessions and for the ones Codex
+//! itself would show. When Codex already sees them all, the command runs
+//! unchanged. Otherwise Halte picks the session and runs `codex resume <id>`.
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -146,9 +148,9 @@ fn cwd_filter(cwd: &Path) -> Vec<String> {
     paths
 }
 
-fn thread_params(cwd: Option<&Path>, limit: u32, state_db_only: bool) -> Value {
+fn thread_params(cwd: Option<&Path>, limit: u32, state_db_only: bool, own: bool) -> Value {
     let mut params = json!({
-        "currentAccountOnly": false,
+        "currentAccountOnly": own,
         "limit": limit,
         "sortKey": "updated_at",
         "sourceKinds": ["cli", "vscode"],
@@ -196,7 +198,29 @@ fn sessions_from(result: &Value) -> Vec<Session> {
         .collect()
 }
 
-/// List the group's interactive Codex sessions, newest first.
+/// The group's interactive Codex sessions, newest first, and the IDs Codex shows
+/// without Halte.
+#[derive(Debug, Default)]
+struct Listing {
+    sessions: Vec<Session>,
+    own: HashSet<String>,
+}
+
+impl Listing {
+    fn native_covers(&self, pick: bool) -> bool {
+        if pick {
+            self.sessions
+                .iter()
+                .all(|session| self.own.contains(&session.id))
+        } else {
+            self.sessions
+                .first()
+                .is_none_or(|latest| self.own.contains(&latest.id))
+        }
+    }
+}
+
+/// List the group's sessions and the account's own in one app server run.
 ///
 /// Reads the index first and scans transcripts only when the index has no match,
 /// as `codex resume --last` does.
@@ -204,32 +228,40 @@ fn sessions_from(result: &Value) -> Vec<Session> {
 /// # Errors
 ///
 /// The Codex app server could not start or rejected the request.
-pub(crate) fn codex_sessions(
-    data: &Path,
-    group: &Path,
-    cwd: Option<&Path>,
-    limit: u32,
-) -> io::Result<Vec<Session>> {
-    let mut found = Vec::new();
+fn codex_listing(data: &Path, group: &Path, cwd: Option<&Path>, limit: u32) -> io::Result<Listing> {
+    let mut listing = Listing::default();
     for state_db_only in [true, false] {
-        let result =
-            crate::auth::codex::list_threads(data, group, thread_params(cwd, limit, state_db_only));
-        match result {
+        let params = vec![
+            thread_params(cwd, limit, state_db_only, false),
+            thread_params(cwd, limit, state_db_only, true),
+        ];
+        let results = match crate::auth::codex::list_threads(data, group, params) {
             Err(_) if state_db_only => continue,
-            result => found = sessions_from(&result?),
-        }
-        if !found.is_empty() {
+            result => result?,
+        };
+        let [everyone, own] = results.as_slice() else {
+            return Err(io::Error::other("could not list Codex sessions"));
+        };
+        listing = Listing {
+            sessions: sessions_from(everyone),
+            own: sessions_from(own)
+                .into_iter()
+                .map(|session| session.id)
+                .collect(),
+        };
+        if !listing.sessions.is_empty() {
             break;
         }
     }
-    Ok(found)
+    Ok(listing)
 }
 
 /// Turn a grouped `codex resume` into `codex resume <id>`.
 ///
 /// `pick` chooses among the group's sessions for a bare `codex resume`. Returns
 /// None when the person quits without starting Codex. The command runs unchanged
-/// when it is not a group resume, the list fails or the group has no match.
+/// when it is not a group resume, the list fails, or Codex already shows every
+/// matching session.
 ///
 /// # Errors
 ///
@@ -253,20 +285,20 @@ pub(crate) fn codex_args(
     } else {
         LATEST_CANDIDATES
     };
-    let sessions = match codex_sessions(data, group, cwd.as_deref(), limit) {
-        Ok(sessions) => sessions,
+    let listing = match codex_listing(data, group, cwd.as_deref(), limit) {
+        Ok(listing) => listing,
         Err(error) => {
             eprintln!("halte: {error}, running Codex unchanged");
             return Ok(Some(args.to_vec()));
         }
     };
-    let Some(latest) = sessions.first() else {
+    if listing.native_covers(request.pick) {
         return Ok(Some(args.to_vec()));
-    };
+    }
     let choice = if request.pick {
-        pick(&sessions, request.all)?
+        pick(&listing.sessions, request.all)?
     } else {
-        Choice::Resume(latest.id.clone())
+        Choice::Resume(listing.sessions[0].id.clone())
     };
     Ok(choice_args(&request, args, choice))
 }
@@ -427,6 +459,50 @@ mod tests {
     }
 
     #[test]
+    fn halte_steps_in_only_for_sessions_codex_hides() {
+        let session = |id: &str| Session {
+            id: id.to_owned(),
+            title: String::new(),
+            cwd: PathBuf::new(),
+            updated_at: 0,
+        };
+        let listing = |ids: &[&str], own: &[&str]| Listing {
+            sessions: ids.iter().map(|id| session(id)).collect(),
+            own: own.iter().map(|id| (*id).to_owned()).collect(),
+        };
+        let cases = [
+            ("no sessions", listing(&[], &[]), true, true),
+            (
+                "latest is the account's own",
+                listing(&["a", "b"], &["a"]),
+                false,
+                true,
+            ),
+            (
+                "latest is another account's",
+                listing(&["b", "a"], &["a"]),
+                false,
+                false,
+            ),
+            (
+                "picker sees everything",
+                listing(&["a", "c"], &["a", "c"]),
+                true,
+                true,
+            ),
+            (
+                "picker misses one",
+                listing(&["a", "b"], &["a"]),
+                true,
+                false,
+            ),
+        ];
+        for (name, listing, pick, native) in cases {
+            assert_eq!(listing.native_covers(pick), native, "{name}");
+        }
+    }
+
+    #[test]
     fn codex_resume_keeps_the_remaining_arguments() {
         assert_eq!(
             codex_resume_args("019abc", &args(&["-m", "gpt", "go on"])),
@@ -436,14 +512,18 @@ mod tests {
 
     #[test]
     fn thread_params_match_codex_resume_without_the_account_filter() {
-        let params = thread_params(Some(Path::new("/work/app")), 5, true);
+        let params = thread_params(Some(Path::new("/work/app")), 5, true, false);
         assert_eq!(params["currentAccountOnly"], false);
+        assert_eq!(
+            thread_params(None, 5, true, true)["currentAccountOnly"],
+            true
+        );
         assert_eq!(params["sortKey"], "updated_at");
         assert_eq!(params["sourceKinds"], json!(["cli", "vscode"]));
         assert_eq!(params["archived"], false);
         assert_eq!(params["useStateDbOnly"], true);
         assert_eq!(params["cwd"][0], "/work/app");
-        assert!(thread_params(None, 5, false).get("cwd").is_none());
+        assert!(thread_params(None, 5, false, false).get("cwd").is_none());
         assert!(
             params.get("modelProviders").is_none(),
             "use the Codex default provider"

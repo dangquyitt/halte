@@ -108,24 +108,36 @@ pub(crate) fn query(data: Option<&Path>, quota: bool) -> io::Result<Option<Value
 }
 
 /// List threads through the app server's `thread/list` request.
-pub(crate) fn list_threads(data: &Path, sqlite_home: &Path, params: Value) -> io::Result<Value> {
+pub(crate) fn list_threads(
+    data: &Path,
+    sqlite_home: &Path,
+    params: Vec<Value>,
+) -> io::Result<Vec<Value>> {
     let mut command = Provider::Codex.query_command(Some(data))?;
     command.env("CODEX_SQLITE_HOME", sqlite_home);
-    serve(command, "Codex sessions", move |input, output| {
-        thread_exchange(input, output, &params)
-    })
+    let results = serve(command, "Codex sessions", move |input, output| {
+        thread_exchange(input, output, &params).map(Value::Array)
+    })?;
+    match results {
+        Value::Array(results) => Ok(results),
+        _ => Err(io::Error::other(THREADS_FAILURE)),
+    }
 }
 
 fn thread_exchange(
     mut input: impl Write,
     output: impl io::Read,
-    params: &Value,
-) -> io::Result<Value> {
+    params: &[Value],
+) -> io::Result<Vec<Value>> {
     let mut lines = BufReader::new(output).lines();
     initialize(&mut input, &mut lines)?;
-    let request = json!({ "id": 2, "method": "thread/list", "params": params });
-    writeln!(input, "{request}")?;
-    read_response(&mut lines, 2, THREADS_FAILURE)
+    let mut results = Vec::with_capacity(params.len());
+    for (id, params) in (2..).zip(params) {
+        let request = json!({ "id": id, "method": "thread/list", "params": params });
+        writeln!(input, "{request}")?;
+        results.push(read_response(&mut lines, id, THREADS_FAILURE)?);
+    }
+    Ok(results)
 }
 
 fn serve(
@@ -191,23 +203,31 @@ mod tests {
     }
 
     #[test]
-    fn thread_list_sends_the_given_params_after_initializing() {
+    fn thread_list_sends_each_request_after_initializing() {
         let replies = br#"{"id":1,"result":{}}
 {"method":"notice"}
 {"id":2,"result":{"data":[{"id":"t1"}]}}
+{"id":3,"result":{"data":[]}}
 "#;
         let mut input = Vec::new();
-        let params = json!({ "currentAccountOnly": false, "limit": 5 });
-        let result = thread_exchange(&mut input, replies.as_slice(), &params).unwrap();
-        assert_eq!(result["data"][0]["id"], "t1");
+        let params = [
+            json!({ "currentAccountOnly": false, "limit": 5 }),
+            json!({ "currentAccountOnly": true, "limit": 5 }),
+        ];
+        let results = thread_exchange(&mut input, replies.as_slice(), &params).unwrap();
+        assert_eq!(results[0]["data"][0]["id"], "t1");
+        assert_eq!(results[1]["data"], json!([]));
         let requests: Vec<Value> = input
             .lines()
             .map(|line| serde_json::from_str(&line.unwrap()).unwrap())
             .collect();
         assert_eq!(requests[0]["method"], "initialize");
         assert_eq!(requests[1]["method"], "initialized");
-        assert_eq!(requests[2]["method"], "thread/list");
-        assert_eq!(requests[2]["params"], params);
+        for (request, (id, params)) in requests[2..].iter().zip((2..).zip(&params)) {
+            assert_eq!(request["id"], id);
+            assert_eq!(request["method"], "thread/list");
+            assert_eq!(&request["params"], params);
+        }
     }
 
     #[test]
@@ -215,7 +235,7 @@ mod tests {
         let replies = br#"{"id":1,"result":{}}
 {"id":2,"error":{"message":"private provider data"}}
 "#;
-        let err = thread_exchange(io::sink(), replies.as_slice(), &json!({})).unwrap_err();
+        let err = thread_exchange(io::sink(), replies.as_slice(), &[json!({})]).unwrap_err();
         assert_eq!(err.to_string(), "could not list Codex sessions");
     }
 

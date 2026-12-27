@@ -28,10 +28,10 @@ Members of a group see each other's sessions. Halte leaves transcripts unchanged
 | --- | --- |
 | `claude --resume`, `claude --continue` | Claude Code lists every member's sessions. For a session another account started, it asks first and offers **Copy to <account> and continue** |
 | `codex resume <id>` | Codex resumes any session in the group by ID |
-| `codex resume --last` | Halte finds the group's latest session in this folder (`--all` for every folder) and runs `codex resume <id>` |
-| `codex resume` | Halte lists the group's sessions in this folder (`--all` for every folder), then runs `codex resume <id>` for the one you pick |
+| `codex resume --last` | Runs unchanged when the group's latest session in this folder is the account's own. Otherwise Halte runs `codex resume <id>` for it |
+| `codex resume` | Runs unchanged when Codex already lists every session in this folder. Otherwise Halte shows the group's sessions and runs `codex resume <id>` for the one you pick |
 
-Codex only lists sessions the current ChatGPT account started, so Halte asks `codex app-server` for the group's sessions with `thread/list` and `currentAccountOnly: false`. Halte's picker uses the Codex picker's keys: type to search, Enter resumes, Esc clears the search or starts a new session, and Ctrl-C quits.
+Add `--all` to either command to include every folder. Codex only lists sessions the current ChatGPT account started, so Halte asks `codex app-server` for the group's sessions (`thread/list` with `currentAccountOnly: false`) and compares them with the ones Codex lists itself. Halte's picker uses the Codex picker's keys: type to search, Enter resumes, Esc clears the search or starts a new session, and Ctrl-C quits.
 
 Halte runs the Codex command unchanged when the list fails or finds nothing, without a terminal, and with options that change where sessions come from, such as `--remote`, `--cd`, `--profile` or `--include-non-interactive`.
 

@@ -37,13 +37,20 @@ case "$*" in
     echo '{"method":"notice"}'
     case "$account" in
       *thread/list*)
-        case "$account" in *'"currentAccountOnly":false'*) ;; *) exit 4;; esac
-        if [ -f "$HOME/group-thread" ]; then
-          printf '{"id":2,"result":{"data":[{"id":"%s","preview":"p","cwd":"/w","updatedAt":1}]}}\n' "$(cat "$HOME/group-thread")"
-        else
-          echo '{"id":2,"result":{"data":[]}}'
-        fi
-        exit 0 ;;
+        request=$account
+        while :; do
+          id=$(printf %s "$request" | sed 's/.*"id":\([0-9]*\).*/\1/')
+          case "$request" in
+            *'"currentAccountOnly":true'*) file="$HOME/own-thread" ;;
+            *) file="$HOME/group-thread" ;;
+          esac
+          if [ -f "$file" ]; then
+            printf '{"id":%s,"result":{"data":[{"id":"%s","preview":"p","cwd":"/w","updatedAt":1}]}}\n' "$id" "$(cat "$file")"
+          else
+            printf '{"id":%s,"result":{"data":[]}}\n' "$id"
+          fi
+          read -r request || exit 0
+        done ;;
     esac
     if [ "$EMAIL" = expired ]; then
       echo '{"id":2,"result":{"account":null}}'
