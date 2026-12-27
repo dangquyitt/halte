@@ -682,7 +682,7 @@ dependencies = [
 
 [[package]]
 name = "halte-cli"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "clap",
  "clap_complete",
@@ -694,7 +694,7 @@ dependencies = [
 
 [[package]]
 name = "halte-core"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "getrandom 0.4.3",
  "jiff",
@@ -708,7 +708,7 @@ dependencies = [
 
 [[package]]
 name = "halte-tui"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "halte-core",
  "ratatui",
