@@ -105,7 +105,9 @@ test "$(halte --account a@example.com claude --continue)" = "prior chat:a@exampl
 echo group-thread > "$HOME/group-thread"
 test "$(halte codex resume --last)" = "resumed group-thread:b@example.com"
 test "$(halte --account a@example.com codex resume --last --all)" = "resumed group-thread:a@example.com"
-test "$(halte codex resume)" = "resumed group-thread:b@example.com"
+test "$(halte codex resume)" = codex-picker
+test "$(halte codex resume --last -m gpt-5)" = "resumed group-thread:b@example.com"
+test "$(halte codex resume --last -C /tmp)" = unchanged
 test "$(halte codex resume own-thread)" = "resumed own-thread:b@example.com"
 rm "$HOME/group-thread"
 test "$(halte claude dialog)" = 1

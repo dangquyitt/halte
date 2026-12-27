@@ -78,7 +78,9 @@ case "$*" in
     fi ;;
   config) cat "$dir/config.toml";;
   "resume --last") cat "$dir/sessions/chat" "$dir/email";;
+  "resume --last -C /tmp") printf unchanged;;
   "resume "*) printf 'resumed %s:' "$2"; cat "$dir/email";;
+  resume) printf codex-picker;;
   dialog) printf %s "${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG:-unset}";;
   "--allow-account-switch -p -c") printf allowed;;
   "--continue") cat "$dir/projects/chat" "$dir/email";;

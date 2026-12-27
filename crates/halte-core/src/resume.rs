@@ -21,6 +21,32 @@ const CLAUDE_ACCOUNT_SWITCH: &str = "--allow-account-switch";
 const LATEST_CANDIDATES: u32 = 5;
 const PICKER_SIZE: u32 = 50;
 
+/// `codex resume` options that take a value and leave the choice of session alone.
+const CODEX_VALUE_OPTIONS: &[&str] = &[
+    "-c",
+    "--config",
+    "--enable",
+    "--disable",
+    "-m",
+    "--model",
+    "-s",
+    "--sandbox",
+    "-a",
+    "--ask-for-approval",
+    "--add-dir",
+];
+
+/// `codex resume` flags that leave the choice of session alone.
+const CODEX_FLAGS: &[&str] = &[
+    "--strict-config",
+    "--approve-for-me",
+    "--dangerously-bypass-approvals-and-sandbox",
+    "--dangerously-bypass-hook-trust",
+    "--search",
+    "--no-alt-screen",
+    "--no-daemon",
+];
+
 /// A resumable Codex session from a history group.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Session {
@@ -34,6 +60,19 @@ pub struct Session {
     pub updated_at: i64,
 }
 
+/// What the person chose in the group's session picker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Choice {
+    /// Resume the session with this ID.
+    Resume(String),
+    /// Start a new session, as Esc does in the Codex picker.
+    New,
+    /// Run `codex resume` unchanged and show the Codex picker.
+    Native,
+    /// Quit without starting Codex, as Ctrl-C does in the Codex picker.
+    Quit,
+}
+
 /// What a grouped `codex resume` asks for.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct CodexResume {
@@ -44,7 +83,9 @@ pub(crate) struct CodexResume {
 
 /// Recognize `codex resume --last` and a bare `codex resume`.
 ///
-/// Anything else, such as an explicit ID or headless sources, goes to Codex unchanged.
+/// Options that change where sessions come from, such as `--remote`, `--cd`,
+/// `--profile` or `--include-non-interactive`, an explicit session ID and any
+/// option Halte does not know send the command to Codex unchanged.
 pub(crate) fn codex_request(args: &[OsString]) -> Option<CodexResume> {
     let (command, options) = args.split_first()?;
     if command != "resume" {
@@ -52,27 +93,44 @@ pub(crate) fn codex_request(args: &[OsString]) -> Option<CodexResume> {
     }
     let mut last = false;
     let mut all = false;
+    let mut prompts = 0;
     let mut rest = Vec::new();
-    for arg in options {
-        match arg.to_str() {
-            Some("--last") => last = true,
-            Some("--all") => all = true,
-            Some("--include-non-interactive" | "--") => return None,
-            _ => rest.push(arg.clone()),
+    let mut options = options.iter();
+    while let Some(arg) = options.next() {
+        let text = arg.to_str()?;
+        match text {
+            "--last" => last = true,
+            "--all" => all = true,
+            _ if CODEX_FLAGS.contains(&text) => rest.push(arg.clone()),
+            _ if CODEX_VALUE_OPTIONS.contains(&text) => {
+                rest.push(arg.clone());
+                rest.push(options.next()?.clone());
+            }
+            _ if text.split_once('=').is_some_and(|(name, _)| {
+                name.starts_with("--") && CODEX_VALUE_OPTIONS.contains(&name)
+            }) =>
+            {
+                rest.push(arg.clone());
+            }
+            _ if text.starts_with('-') => return None,
+            _ => {
+                prompts += 1;
+                rest.push(arg.clone());
+            }
         }
     }
-    match (last, rest.is_empty()) {
-        (true, _) => Some(CodexResume {
+    match (last, prompts) {
+        (true, 0 | 1) => Some(CodexResume {
             pick: false,
             all,
             rest,
         }),
-        (false, true) => Some(CodexResume {
+        (false, 0) => Some(CodexResume {
             pick: true,
             all,
             rest,
         }),
-        (false, false) => None,
+        _ => None,
     }
 }
 
@@ -121,7 +179,6 @@ fn thread_params(cwd: Option<&Path>, limit: u32, state_db_only: bool) -> Value {
         "currentAccountOnly": false,
         "limit": limit,
         "sortKey": "updated_at",
-        "modelProviders": [],
         "sourceKinds": ["cli", "vscode"],
         "archived": false,
         "useStateDbOnly": state_db_only,
@@ -198,8 +255,9 @@ pub(crate) fn codex_sessions(
 
 /// Turn a grouped `codex resume` into `codex resume <id>`.
 ///
-/// `pick` chooses among the group's sessions for a bare `codex resume` and returns
-/// None when the person cancels. Returns None to skip the launch.
+/// `pick` chooses among the group's sessions for a bare `codex resume`. Returns
+/// None when the person quits without starting Codex. The command runs unchanged
+/// when it is not a group resume, the list fails or the group has no match.
 ///
 /// # Errors
 ///
@@ -208,7 +266,7 @@ pub(crate) fn codex_args(
     data: &Path,
     group: &Path,
     args: &[OsString],
-    pick: impl FnOnce(&[Session], bool) -> io::Result<Option<String>>,
+    pick: impl FnOnce(&[Session], bool) -> io::Result<Choice>,
 ) -> io::Result<Option<Vec<OsString>>> {
     let Some(request) = codex_request(args) else {
         return Ok(Some(args.to_vec()));
@@ -226,22 +284,28 @@ pub(crate) fn codex_args(
     let sessions = match codex_sessions(data, group, cwd.as_deref(), limit) {
         Ok(sessions) => sessions,
         Err(error) => {
-            eprintln!("halte: {error}, using the Codex session list");
+            eprintln!("halte: {error}, running Codex unchanged");
             return Ok(Some(args.to_vec()));
         }
     };
-    if sessions.is_empty() {
+    let Some(latest) = sessions.first() else {
         return Ok(Some(args.to_vec()));
-    }
-    let id = if request.pick {
-        match pick(&sessions, request.all)? {
-            Some(id) => id,
-            None => return Ok(None),
-        }
-    } else {
-        sessions[0].id.clone()
     };
-    Ok(Some(codex_resume_args(&id, &request.rest)))
+    let choice = if request.pick {
+        pick(&sessions, request.all)?
+    } else {
+        Choice::Resume(latest.id.clone())
+    };
+    Ok(choice_args(&request, args, choice))
+}
+
+fn choice_args(request: &CodexResume, args: &[OsString], choice: Choice) -> Option<Vec<OsString>> {
+    match choice {
+        Choice::Resume(id) => Some(codex_resume_args(&id, &request.rest)),
+        Choice::New => Some(request.rest.clone()),
+        Choice::Native => Some(args.to_vec()),
+        Choice::Quit => None,
+    }
 }
 
 #[cfg(test)]
@@ -297,6 +361,51 @@ mod tests {
                 expected: None,
             },
             RequestCase {
+                name: "latest with a model",
+                input: &["resume", "--last", "-m", "gpt-5"],
+                expected: Some((false, false, &["-m", "gpt-5"])),
+            },
+            RequestCase {
+                name: "picker with an inline config",
+                input: &["resume", "--config=model=gpt-5"],
+                expected: Some((true, false, &["--config=model=gpt-5"])),
+            },
+            RequestCase {
+                name: "prompt before the flag",
+                input: &["resume", "go on", "--last"],
+                expected: Some((false, false, &["go on"])),
+            },
+            RequestCase {
+                name: "remote server",
+                input: &["resume", "--last", "--remote", "ws://host"],
+                expected: None,
+            },
+            RequestCase {
+                name: "other folder",
+                input: &["resume", "--last", "-C", "/tmp"],
+                expected: None,
+            },
+            RequestCase {
+                name: "config profile",
+                input: &["resume", "-p", "work"],
+                expected: None,
+            },
+            RequestCase {
+                name: "unknown option",
+                input: &["resume", "--last", "--future"],
+                expected: None,
+            },
+            RequestCase {
+                name: "missing option value",
+                input: &["resume", "--last", "-m"],
+                expected: None,
+            },
+            RequestCase {
+                name: "two prompts",
+                input: &["resume", "--last", "a", "b"],
+                expected: None,
+            },
+            RequestCase {
                 name: "separator",
                 input: &["resume", "--", "--last"],
                 expected: None,
@@ -319,6 +428,29 @@ mod tests {
                 rest: args(rest),
             });
             assert_eq!(codex_request(&args(case.input)), expected, "{}", case.name);
+        }
+    }
+
+    #[test]
+    fn picker_choices_map_to_codex_commands() {
+        let request = CodexResume {
+            pick: true,
+            all: false,
+            rest: args(&["-m", "gpt-5"]),
+        };
+        let original = args(&["resume", "-m", "gpt-5"]);
+        let cases = [
+            (
+                "resume",
+                Choice::Resume("t1".to_owned()),
+                Some(args(&["resume", "t1", "-m", "gpt-5"])),
+            ),
+            ("new session", Choice::New, Some(args(&["-m", "gpt-5"]))),
+            ("codex picker", Choice::Native, Some(original.clone())),
+            ("quit", Choice::Quit, None),
+        ];
+        for (name, choice, expected) in cases {
+            assert_eq!(choice_args(&request, &original, choice), expected, "{name}");
         }
     }
 
@@ -372,6 +504,10 @@ mod tests {
         assert_eq!(params["useStateDbOnly"], true);
         assert_eq!(params["cwd"][0], "/work/app");
         assert!(thread_params(None, 5, false).get("cwd").is_none());
+        assert!(
+            params.get("modelProviders").is_none(),
+            "use the Codex default provider"
+        );
     }
 
     #[test]

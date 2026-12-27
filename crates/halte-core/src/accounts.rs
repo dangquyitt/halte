@@ -259,30 +259,22 @@ impl Accounts {
     /// Automatic switching can save a new default for default and shim launches.
     /// Explicit selections leave the saved default unchanged.
     ///
-    /// # Errors
-    ///
-    /// The selection is invalid, profile data is missing or the CLI cannot start.
-    pub fn launch(&self, target: Launch<'_>, args: &[OsString]) -> io::Result<()> {
-        self.launch_picking(target, args, |_, _| Ok(None))
-    }
-
-    /// Run the provider like [`Accounts::launch`] and resume across a history group.
-    ///
     /// In a group, `claude --resume` and `--continue` continue sessions other
     /// members started without asking. `codex resume --last` resumes the group's
     /// latest session in this directory, and a bare `codex resume` calls `pick`
-    /// with the group's sessions and whether they span every directory. `pick`
-    /// returns the chosen session ID, or None to cancel without launching.
+    /// with the group's sessions and whether they span every directory. Pass a
+    /// `pick` that returns [`Choice::Native`](crate::resume::Choice::Native) to keep
+    /// the Codex picker.
     ///
     /// # Errors
     ///
     /// The selection is invalid, profile data is missing, the picker failed or the
     /// CLI cannot start.
-    pub fn launch_picking(
+    pub fn launch(
         &self,
         target: Launch<'_>,
         args: &[OsString],
-        pick: impl FnOnce(&[crate::resume::Session], bool) -> io::Result<Option<String>>,
+        pick: impl FnOnce(&[crate::resume::Session], bool) -> io::Result<crate::resume::Choice>,
     ) -> io::Result<()> {
         // Package updates must work even when the selected profile is unavailable.
         if matches!(args.first().and_then(|s| s.to_str()), Some("update"))
