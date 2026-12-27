@@ -33,13 +33,7 @@ Without mise:
 curl -fsSL https://raw.githubusercontent.com/dangquyitt/halte/main/install.sh | sh
 ```
 
-| Platform | Release archive |
-| --- | --- |
-| macOS, Apple Silicon | `aarch64-apple-darwin` |
-| Linux x86_64 | `x86_64-unknown-linux-gnu` |
-| Linux arm64 | `aarch64-unknown-linux-gnu` |
-
-The script verifies the checksum and installs to `~/.local/bin`. Set `HALTE_VERSION=0.1.0` to pin a release or `HALTE_INSTALL_DIR` to change the directory.
+Works on macOS (Apple Silicon) and Linux (x86_64, arm64). The script verifies the checksum and installs to `~/.local/bin`. Set `HALTE_VERSION=0.1.0` to pin a release or `HALTE_INSTALL_DIR` to change the directory.
 
 ## Getting started
 
