@@ -67,7 +67,7 @@ fn isolated_subscription_logins() {
     run(&["auth", "login", "claude"], "a@example.com", true);
     assert_eq!(
         run(&["auth", "list"], "", true),
-        "codex\ta@example.com\tfalse\tIsolated\ncodex\tb@example.com\ttrue\tIsolated\nclaude\ta@example.com\ttrue\tIsolated\n"
+        "claude\ta@example.com\ttrue\tIsolated\ncodex\ta@example.com\tfalse\tIsolated\ncodex\tb@example.com\ttrue\tIsolated\n"
     );
     let saved: serde_json::Value =
         serde_json::from_str(&run(&["current", "codex", "--json"], "invalid", true)).unwrap();
@@ -144,8 +144,8 @@ fn isolated_subscription_logins() {
     assert_eq!(run(&["claude"], "", true), "a@example.com");
     let status: serde_json::Value =
         serde_json::from_str(&run(&["auth", "status", "--json"], "", true)).unwrap();
-    assert_eq!(status[0]["email"], "b@example.com");
-    assert_eq!(status[1]["provider"], "claude");
+    assert_eq!(status[0]["provider"], "claude");
+    assert_eq!(status[1]["email"], "b@example.com");
     assert_eq!(status[0]["status"], "signed_in");
     assert_eq!(status[1]["status"], "signed_in");
     assert_eq!(
@@ -159,9 +159,9 @@ fn isolated_subscription_logins() {
     ] {
         let report = run(&["auth", "status", "--json"], scenario, false);
         let rows: serde_json::Value = serde_json::from_str(&report).unwrap();
-        assert_eq!(rows[1]["status"], expected);
+        assert_eq!(rows[0]["status"], expected);
         assert_eq!(
-            rows[0]["status"],
+            rows[1]["status"],
             if scenario == "expired" {
                 "signed_out"
             } else {
@@ -175,7 +175,7 @@ fn isolated_subscription_logins() {
         serde_json::from_str(&run(&["auth", "list", "codex", "--json"], "", true)).unwrap();
     assert_eq!(list.as_array().unwrap().len(), 2);
     assert_eq!(list[1]["is_default"], true);
-    assert_eq!(list[1]["id"], status[0]["id"]);
+    assert_eq!(list[1]["id"], status[1]["id"]);
     let paths: serde_json::Value =
         serde_json::from_str(&run(&["doctor", "--paths", "--json"], "", true)).unwrap();
     let accounts = std::path::Path::new(paths["data"].as_str().unwrap()).join("accounts");

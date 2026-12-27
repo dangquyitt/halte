@@ -1,6 +1,6 @@
 <div align="center">
   <h1>Halte</h1>
-  <p>Switch between your Codex and Claude Code accounts without leaving the official CLIs.</p>
+  <p>Switch between your Claude Code and Codex accounts without leaving the official CLIs.</p>
 </div>
 
 ![Halte switching between accounts, opening a history group and browsing usage by day, week and month](docs/images/halte.gif)
@@ -61,7 +61,7 @@ Works on macOS (Apple Silicon) and Linux (x86_64, arm64). The script verifies th
 | Key | Action |
 | --- | --- |
 | ↑ / ↓ or k / j | Move between accounts |
-| Tab / Shift+Tab or ← / → | Switch between Codex and Claude Code |
+| Tab / Shift+Tab or ← / → | Switch between Claude Code and Codex |
 | Enter | Launch the highlighted account once, or sign in on a signed-out row |
 | Space | Make the highlighted account the default |
 | a | Sign in to another account in a browser here or with a link for another device |
