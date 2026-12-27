@@ -31,18 +31,6 @@ pub fn confirm_delete(message: &str) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-pub fn confirm_uninstall() -> io::Result<()> {
-    if !io::stdin().is_terminal() {
-        return Err(io::Error::other("uninstall requires a terminal or --yes"));
-    }
-    let message = "Remove Halte and permanently delete all Halte profiles, managed logins, isolated and group histories, settings and caches? Original Codex and Claude homes will be kept. [y/N] ";
-    match read_answer(message)?.to_ascii_lowercase().as_str() {
-        "y" | "yes" => Ok(()),
-        _ => Err(io::Error::other("uninstall cancelled")),
-    }
-}
-
-#[cfg(unix)]
 pub fn setup_login(provider: Provider) -> io::Result<bool> {
     if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
         return Ok(false);

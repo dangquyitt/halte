@@ -63,12 +63,6 @@ halte group delete codex team
 
 The first two commands list groups, including empty ones and signed-out members. Supply an email or ID to inspect one account. Adding a group name replaces its previous membership. Use `--leave` to return to isolated history. Switching groups leaves transcripts in place. See [storage and privacy](storage.md#session-history) for what remains shared and how Codex resume works.
 
-## Uninstall
-
-Close sessions using Halte profiles and run `halte uninstall` from your installed copy. It asks for confirmation. **Confirming permanently deletes Halte profiles, private logins, isolated and group histories, settings, state and caches.** Use `--yes` only when you intend to skip that prompt. It also removes the installed binary, links and recognized shell configuration. Cargo installations use `cargo uninstall` and require Cargo on PATH.
-
-The original Codex and Claude CLIs, their home directories, native history, external Keychain entries and remote sessions remain. Open a new shell afterward.
-
 Use `halte auth list` for all active profiles and `halte current` for defaults. Piped output lists the saved default per provider as TSV. For one provider it prints the email or `unselected`. An old Native selection is treated as unselected. Use `halte use <provider>` to choose a profile or `halte auth login <provider>` to create one.
 
 ## Interactive screen

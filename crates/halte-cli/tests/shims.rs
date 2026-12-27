@@ -49,20 +49,6 @@ for p in codex claude; do
 done
 halte doctor
 test "$(grep -c '^# >>> halte >>>' "$HOME/.zshrc")" = 1
-data=$(halte doctor --paths | awk -F '\t' '$1=="data" {print $2}')
-test -d "$data/accounts"
-ln -s "$HOME/.codex" "$data/accounts/linked-home"
-mkdir -p "$HOME/.codex/sessions"
-echo keep > "$HOME/.codex/sessions/history"
-if halte uninstall </dev/null; then exit 1; fi
-test -e "$HOME/bin/halte"
-test -L "$HOME/.halte/shims/codex"
-halte uninstall --yes
-test ! -e "$HOME/bin/halte"
-test ! -d "$HOME/.halte"
-test ! -d "$data"
-test "$(cat "$HOME/.codex/sessions/history")" = keep
-test "$(cat "$HOME/.zshrc")" = "echo keep"
 for p in codex claude; do
     test -x "$HOME/$p"
     test "$(cat "$HOME/.$p/auth.json")" = original@example.com
@@ -194,20 +180,17 @@ test "$(readlink "$HOME/.halte/shims/codex")" = "$HOME/codex"
 }
 
 #[test]
-fn bash_finds_the_shims_after_setup_and_uninstall_restores_its_files() {
+fn bash_finds_the_shims_after_setup() {
     run_shims(
         "bash",
         r#"
 export SHELL=/bin/bash
 if [ "$(uname)" = Darwin ]; then start=-lc; else start=-ic; fi
-printf 'name=caf\351\n' | tee "$HOME/.bashrc" "$HOME/.profile" > "$HOME/original"
+printf 'name=caf\351\n' | tee "$HOME/.bashrc" > "$HOME/.profile"
 halte setup
 halte setup
 bash "$start" 'command -v codex' 2>/dev/null | grep -qx "$HOME/.halte/shims/codex"
 test ! -e "$HOME/.bash_profile"
-halte uninstall --yes
-cmp "$HOME/original" "$HOME/.bashrc"
-cmp "$HOME/original" "$HOME/.profile"
 "#,
     );
 }

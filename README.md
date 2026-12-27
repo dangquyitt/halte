@@ -40,7 +40,6 @@
       <ul>
         <li><a href="#prerequisites">Prerequisites</a></li>
         <li><a href="#installation">Installation</a></li>
-        <li><a href="#uninstall">Uninstall</a></li>
       </ul>
     </li>
     <li>
@@ -133,10 +132,6 @@ Prebuilt binaries are published for macOS on Apple Silicon and for Linux on x86_
    ```
 
 Setup updates the shell startup file and offers to create a managed login for each installed provider. If you only use one provider, run `halte doctor codex` or `halte doctor claude`. See [setup and troubleshooting](docs/cli.md#shims).
-
-### Uninstall
-
-Close sessions using Halte's profiles, then run `halte uninstall`. Confirming permanently deletes Halte's managed accounts and private data. The original Codex and Claude installations and their home directories stay in place.
 
 <p align="right">(<a href="#readme-top">back to top</a>)</p>
 
