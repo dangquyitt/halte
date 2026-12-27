@@ -1,0 +1,36 @@
+version: 2
+
+project_name: halte
+
+builds:
+  - id: halte-darwin
+    builder: rust
+    binary: halte
+    command: build
+    flags:
+      - --release
+      - -p=halte-cli
+    targets:
+      - aarch64-apple-darwin
+  - id: halte-linux
+    builder: rust
+    binary: halte
+    flags:
+      - --release
+      - -p=halte-cli
+    targets:
+      - x86_64-unknown-linux-gnu
+      - aarch64-unknown-linux-gnu
+
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}-{{ .Tag }}-{{ .Target }}"
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc

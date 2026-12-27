@@ -1,3 +1,4 @@
 /target/
 /.halte/
 .DS_Store
+/dist/
