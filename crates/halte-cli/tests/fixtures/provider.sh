@@ -35,6 +35,23 @@ case "$*" in
     read -r initialized
     read -r account
     echo '{"method":"notice"}'
+    case "$account" in
+      *thread/list*)
+        request=$account
+        while :; do
+          id=$(printf %s "$request" | sed 's/.*"id":\([0-9]*\).*/\1/')
+          case "$request" in
+            *'"currentAccountOnly":true'*) file="$HOME/own-thread" ;;
+            *) file="$HOME/group-thread" ;;
+          esac
+          if [ -f "$file" ]; then
+            printf '{"id":%s,"result":{"data":[{"id":"%s","preview":"p","cwd":"/w","updatedAt":1}]}}\n' "$id" "$(cat "$file")"
+          else
+            printf '{"id":%s,"result":{"data":[]}}\n' "$id"
+          fi
+          read -r request || exit 0
+        done ;;
+    esac
     if [ "$EMAIL" = expired ]; then
       echo '{"id":2,"result":{"account":null}}'
       exit 0
@@ -68,6 +85,10 @@ case "$*" in
     fi ;;
   config) cat "$dir/config.toml";;
   "resume --last") cat "$dir/sessions/chat" "$dir/email";;
+  "resume --last -C /tmp") printf unchanged;;
+  "resume "*) printf 'resumed %s:' "$2"; cat "$dir/email";;
+  resume) printf codex-picker;;
+  dialog) printf %s "${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG:-unset}";;
   "--continue") cat "$dir/projects/chat" "$dir/email";;
   "report "*) printf '{"rate_limits":{"five_hour":{"used_percentage":%s}}}' "$2" | halte quota claude --record;;
   "") cat "$dir/email";;

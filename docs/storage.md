@@ -20,11 +20,20 @@ On Unix, configure [Codex](https://developers.openai.com/codex/config-basic/) in
 - **Claude user MCP servers** sync individually by name from the top-level `mcpServers` in [`~/.claude.json`](https://code.claude.com/docs/en/mcp). Halte leaves the profile's other metadata alone. Server definitions include any embedded headers or environment values. Only put credentials intended for all profiles in shared configuration.
 - **Shared directories use symlinks.** When the profile already has a directory, Halte links missing entries and keeps existing ones. Edits inside linked tools, rules and hook scripts affect the original files. A hook script still needs a hook definition in the CLI settings.
 
-### Codex group resume
+### Resume within a group
 
-For explicit grouped Codex launches through the picker or `halte codex`, Halte changes `"account_scoped":true` to `false` in the group's rollout metadata so group members can resume the session. This relies on undocumented Codex behavior. Isolated and shim launches skip this rewrite.
+Members of a group see each other's sessions. Halte leaves transcripts unchanged.
 
-Halte tracks scans in the group's `.halte-scan` file and replaces changed transcripts through temporary copies with the same permissions. A Codex process that still has a replaced file open may lose subsequent writes.
+| Command | What happens |
+| --- | --- |
+| `claude --resume`, `claude --continue` | Claude Code lists every member's sessions. For a session another account started, it asks first and offers **Copy to <account> and continue** |
+| `codex resume <id>` | Codex resumes any session in the group by ID |
+| `codex resume --last` | Runs unchanged when the group's latest session in this folder is the account's own. Otherwise Halte runs `codex resume <id>` for it |
+| `codex resume` | Runs unchanged when Codex already lists every session in this folder. Otherwise Halte shows the group's sessions and runs `codex resume <id>` for the one you pick |
+
+Add `--all` to either command to include every folder. Codex only lists sessions the current ChatGPT account started, so Halte asks `codex app-server` for the group's sessions (`thread/list` with `currentAccountOnly: false`) and compares them with the ones Codex lists itself. Halte's picker uses the Codex picker's keys: type to search, Enter resumes, Esc clears the search or starts a new session, and Ctrl-C quits.
+
+Halte runs the Codex command unchanged when the list fails or finds nothing, without a terminal, and with options that change where sessions come from, such as `--remote`, `--cd`, `--profile` or `--include-non-interactive`.
 
 ## Credentials
 

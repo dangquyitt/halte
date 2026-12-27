@@ -43,6 +43,8 @@ This integration covers subscription sign-ins. API keys, Claude Console, in-sess
 
 Managed profiles start **isolated**. On Unix, give accounts under the same provider the same group name to resume each other's local sessions. `halte group <provider> <email-or-id> <name>` joins a group and `--leave` returns to isolated history. `halte group rename` keeps members and history. `halte group delete` permanently erases an empty group and its history after confirmation. It accepts `--yes` and always checks membership. To detach a signed-out profile, find its ID with `halte auth list --signed-out --ids` and pass it with `--leave`.
 
+Inside a group, `claude --resume`, `claude --continue`, `codex resume` and `codex resume --last` find sessions from every member. See [resume within a group](storage.md#resume-within-a-group).
+
 Close sessions before changing groups. The change takes effect at the next launch. Use 1–32 lowercase ASCII letters, digits, underscores or hyphens. An email or profile ID selects the account.
 
 ```sh

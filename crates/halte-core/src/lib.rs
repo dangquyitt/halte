@@ -33,7 +33,7 @@ mod pricing;
 mod profile;
 pub mod provider;
 pub mod quota;
-mod sessions;
+pub mod resume;
 mod settings;
 mod shared;
 mod storage;

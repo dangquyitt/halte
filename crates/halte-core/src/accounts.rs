@@ -30,7 +30,7 @@ pub enum LoginStatus {
 pub enum Launch<'a> {
     /// Follow the saved selection and automatic switching policy.
     Default,
-    /// Follow the saved selection without rewriting existing Codex transcripts.
+    /// Follow the saved selection from a `codex` or `claude` shim.
     Shim,
     /// Select a managed profile by ID or email.
     Account(&'a str),
@@ -259,26 +259,46 @@ impl Accounts {
     /// Automatic switching can save a new default for default and shim launches.
     /// Explicit selections leave the saved default unchanged.
     ///
+    /// In a Codex history group, `codex resume --last` resumes the group's
+    /// latest session in this directory, and a bare `codex resume` calls `pick`
+    /// with the group's sessions and whether they span every directory. Pass a
+    /// `pick` that returns [`Choice::Native`](crate::resume::Choice::Native) to keep
+    /// the Codex picker.
+    ///
     /// # Errors
     ///
-    /// The selection is invalid, profile data is missing or the CLI cannot start.
-    pub fn launch(&self, target: Launch<'_>, args: &[OsString]) -> io::Result<()> {
+    /// The selection is invalid, profile data is missing, the picker failed or the
+    /// CLI cannot start.
+    pub fn launch(
+        &self,
+        target: Launch<'_>,
+        args: &[OsString],
+        pick: impl FnOnce(&[crate::resume::Session], bool) -> io::Result<crate::resume::Choice>,
+    ) -> io::Result<()> {
         // Package updates must work even when the selected profile is unavailable.
         if matches!(args.first().and_then(|s| s.to_str()), Some("update"))
             || (self.provider == Provider::Claude && args.first().is_some_and(|s| s == "upgrade"))
         {
             return self.provider.launch(None, args);
         }
-        let data = match target {
-            Launch::Default | Launch::Shim => {
-                self.launch_data(args, !matches!(target, Launch::Shim))?
-            }
+        let prepared = match target {
+            Launch::Default | Launch::Shim => self.launch_data(args)?,
             Launch::Account(selector) => {
                 let profile = self.resolve(selector)?;
-                self.prepare_profile(&profile, false, true)?
+                self.prepare_profile(&profile, false)?
             }
         };
-        self.provider.launch(Some(&data), args)
+        let group = prepared
+            .group
+            .as_ref()
+            .filter(|_| self.provider == Provider::Codex);
+        let Some(group) = group else {
+            return self.provider.launch(Some(&prepared.data), args);
+        };
+        match crate::resume::codex_args(&prepared.data, group, args, pick)? {
+            Some(args) => self.provider.launch(Some(&prepared.data), &args),
+            None => Ok(()),
+        }
     }
 
     /// Permanently delete a local profile, including its settings and history.

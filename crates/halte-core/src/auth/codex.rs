@@ -10,6 +10,9 @@ use std::time::Duration;
 
 pub(crate) const LOGIN_CONFIG: &str = "cli_auth_credentials_store = \"file\"\n";
 
+const ACCOUNT_FAILURE: &str = "could not read the Codex account";
+const THREADS_FAILURE: &str = "could not list Codex sessions";
+
 pub(super) fn login(data: &Path, method: crate::accounts::SignIn) -> io::Result<()> {
     fs::write(data.join("config.toml"), LOGIN_CONFIG)?;
     let args: &[&str] = match method {
@@ -23,6 +26,7 @@ pub(super) fn login(data: &Path, method: crate::accounts::SignIn) -> io::Result<
 fn read_response(
     lines: &mut impl Iterator<Item = io::Result<String>>,
     id: u32,
+    failure: &str,
 ) -> io::Result<Value> {
     for line in lines {
         let mut message: Value = serde_json::from_str(&line?).map_err(|_| {
@@ -35,17 +39,19 @@ fn read_response(
             continue;
         }
         if !message["result"].is_object() {
-            return Err(io::Error::other("could not read the Codex account"));
+            return Err(io::Error::other(failure.to_owned()));
         }
         return Ok(message["result"].take());
     }
-    Err(io::Error::other(
-        "Codex closed the connection before sending account information",
-    ))
+    Err(io::Error::other(format!(
+        "Codex closed the connection: {failure}"
+    )))
 }
 
-fn exchange(mut input: impl Write, output: impl io::Read, quota: bool) -> io::Result<Value> {
-    let mut lines = BufReader::new(output).lines();
+fn initialize(
+    input: &mut impl Write,
+    lines: &mut impl Iterator<Item = io::Result<String>>,
+) -> io::Result<()> {
     let initialize = json!({
         "id": 1,
         "method": "initialize",
@@ -54,8 +60,13 @@ fn exchange(mut input: impl Write, output: impl io::Read, quota: bool) -> io::Re
         }
     });
     writeln!(input, "{initialize}")?;
-    read_response(&mut lines, 1)?;
-    writeln!(input, "{}", json!({"method": "initialized"}))?;
+    read_response(lines, 1, "could not start the Codex app server")?;
+    writeln!(input, "{}", json!({"method": "initialized"}))
+}
+
+fn exchange(mut input: impl Write, output: impl io::Read, quota: bool) -> io::Result<Value> {
+    let mut lines = BufReader::new(output).lines();
+    initialize(&mut input, &mut lines)?;
 
     let query = json!({
         "id": 2,
@@ -63,7 +74,7 @@ fn exchange(mut input: impl Write, output: impl io::Read, quota: bool) -> io::Re
         "params": { "refreshToken": false }
     });
     writeln!(input, "{query}")?;
-    let mut result = read_response(&mut lines, 2)?;
+    let mut result = read_response(&mut lines, 2, ACCOUNT_FAILURE)?;
     if result.get("account").is_some_and(Value::is_null) {
         return Ok(Value::Null);
     }
@@ -78,7 +89,8 @@ fn exchange(mut input: impl Write, output: impl io::Read, quota: bool) -> io::Re
             "{}",
             json!({"id":3,"method":"account/rateLimits/read","params":{}})
         )?;
-        result["account"]["limits"] = read_response(&mut lines, 3)?["rateLimits"].take();
+        result["account"]["limits"] =
+            read_response(&mut lines, 3, ACCOUNT_FAILURE)?["rateLimits"].take();
     }
     Ok(result["account"].take())
 }
@@ -88,7 +100,53 @@ pub(super) fn read_account(data: Option<&Path>) -> io::Result<Option<Value>> {
 }
 
 pub(crate) fn query(data: Option<&Path>, quota: bool) -> io::Result<Option<Value>> {
-    let mut command = Provider::Codex.query_command(data)?;
+    let command = Provider::Codex.query_command(data)?;
+    let account = serve(command, "the Codex account", move |input, output| {
+        exchange(input, output, quota)
+    })?;
+    Ok((!account.is_null()).then_some(account))
+}
+
+/// List threads through the app server's `thread/list` request.
+pub(crate) fn list_threads(
+    data: &Path,
+    sqlite_home: &Path,
+    params: Vec<Value>,
+) -> io::Result<Vec<Value>> {
+    let mut command = Provider::Codex.query_command(Some(data))?;
+    command.env("CODEX_SQLITE_HOME", sqlite_home);
+    let results = serve(command, "Codex sessions", move |input, output| {
+        thread_exchange(input, output, &params).map(Value::Array)
+    })?;
+    match results {
+        Value::Array(results) => Ok(results),
+        _ => Err(io::Error::other(THREADS_FAILURE)),
+    }
+}
+
+fn thread_exchange(
+    mut input: impl Write,
+    output: impl io::Read,
+    params: &[Value],
+) -> io::Result<Vec<Value>> {
+    let mut lines = BufReader::new(output).lines();
+    initialize(&mut input, &mut lines)?;
+    let mut results = Vec::with_capacity(params.len());
+    for (id, params) in (2..).zip(params) {
+        let request = json!({ "id": id, "method": "thread/list", "params": params });
+        writeln!(input, "{request}")?;
+        results.push(read_response(&mut lines, id, THREADS_FAILURE)?);
+    }
+    Ok(results)
+}
+
+fn serve(
+    mut command: std::process::Command,
+    subject: &'static str,
+    talk: impl FnOnce(std::process::ChildStdin, std::process::ChildStdout) -> io::Result<Value>
+    + Send
+    + 'static,
+) -> io::Result<Value> {
     let mut child = command
         .arg("app-server")
         .stdin(Stdio::piped())
@@ -105,10 +163,10 @@ pub(crate) fn query(data: Option<&Path>, quota: bool) -> io::Result<Option<Value
     let output = child.stdout.take().expect("piped stdout");
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
-        let result = exchange(input, output, quota).map_err(|error| {
+        let result = talk(input, output).map_err(|error| {
             // Broken stdout is normal in a Unix pipeline. A closed RPC pipe is a failure.
             if error.kind() == io::ErrorKind::BrokenPipe {
-                io::Error::other("Codex closed the account query pipe")
+                io::Error::other(format!("Codex closed the pipe while reading {subject}"))
             } else {
                 error
             }
@@ -118,9 +176,7 @@ pub(crate) fn query(data: Option<&Path>, quota: bool) -> io::Result<Option<Value
     let result = rx.recv_timeout(Duration::from_secs(20));
     let _ = child.kill();
     child.wait()?;
-    let account =
-        result.map_err(|_| io::Error::other("timed out waiting for the Codex account"))??;
-    Ok((!account.is_null()).then_some(account))
+    result.map_err(|_| io::Error::other(format!("timed out waiting for {subject}")))?
 }
 
 #[cfg(test)]
@@ -144,6 +200,43 @@ mod tests {
         assert_eq!(requests[1]["method"], "initialized");
         assert_eq!(requests[2]["method"], "account/read");
         assert_eq!(requests[2]["params"]["refreshToken"], false);
+    }
+
+    #[test]
+    fn thread_list_sends_each_request_after_initializing() {
+        let replies = br#"{"id":1,"result":{}}
+{"method":"notice"}
+{"id":2,"result":{"data":[{"id":"t1"}]}}
+{"id":3,"result":{"data":[]}}
+"#;
+        let mut input = Vec::new();
+        let params = [
+            json!({ "currentAccountOnly": false, "limit": 5 }),
+            json!({ "currentAccountOnly": true, "limit": 5 }),
+        ];
+        let results = thread_exchange(&mut input, replies.as_slice(), &params).unwrap();
+        assert_eq!(results[0]["data"][0]["id"], "t1");
+        assert_eq!(results[1]["data"], json!([]));
+        let requests: Vec<Value> = input
+            .lines()
+            .map(|line| serde_json::from_str(&line.unwrap()).unwrap())
+            .collect();
+        assert_eq!(requests[0]["method"], "initialize");
+        assert_eq!(requests[1]["method"], "initialized");
+        for (request, (id, params)) in requests[2..].iter().zip((2..).zip(&params)) {
+            assert_eq!(request["id"], id);
+            assert_eq!(request["method"], "thread/list");
+            assert_eq!(&request["params"], params);
+        }
+    }
+
+    #[test]
+    fn a_rejected_thread_list_reports_a_generic_error() {
+        let replies = br#"{"id":1,"result":{}}
+{"id":2,"error":{"message":"private provider data"}}
+"#;
+        let err = thread_exchange(io::sink(), replies.as_slice(), &[json!({})]).unwrap_err();
+        assert_eq!(err.to_string(), "could not list Codex sessions");
     }
 
     #[test]
