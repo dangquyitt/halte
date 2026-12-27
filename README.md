@@ -93,24 +93,31 @@ Halte launches the official CLIs and leaves your original logins in place. Runni
 
 ### Prerequisites
 
-- [Rust and Cargo](https://rustup.rs/) 1.89 or newer, with Cargo's bin directory on your PATH
+- [mise](https://mise.jdx.dev/getting-started.html), or [Rust and Cargo](https://rustup.rs/) 1.89 or newer to build from source
 - [Codex CLI](https://github.com/openai/codex), [Claude Code](https://code.claude.com/docs/en/overview) or both on your PATH
 
-Halte is developed primarily on macOS. Shims and history groups require Unix.
+Prebuilt binaries are published for macOS on Apple Silicon and for Linux on x86_64 and arm64. Halte is developed primarily on macOS. Shims and history groups require Unix.
 
 ### Installation
 
-1. Clone the repository
+1. Install the binary with mise
+
+   ```sh
+   mise use -g github:dangquyitt/halte
+   ```
+
+   To pin a release, add its version, for example `github:dangquyitt/halte@0.1.0`. On other platforms, build from source instead:
 
    ```sh
    git clone https://github.com/dangquyitt/halte.git
    cd halte
+   cargo install --locked --path crates/halte-cli
    ```
 
-2. Install the binary
+2. Check that the binary is on your PATH
 
    ```sh
-   cargo install --locked --path crates/halte-cli
+   halte --version
    ```
 
 3. Add the shims to your shell and sign in
