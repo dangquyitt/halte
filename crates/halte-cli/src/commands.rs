@@ -32,7 +32,6 @@ pub fn execute(command: Command, account: Option<&str>, out: &mut impl Write) ->
     let target = account.map_or(Launch::Default, Launch::Account);
     match command {
         Command::Setup => crate::shims::setup(out),
-        Command::Uninstall { yes } => crate::shims::uninstall(yes),
         Command::Codex(forward) => launch(Provider::Codex, target, &forward.args),
         Command::Claude(forward) => launch(Provider::Claude, target, &forward.args),
         Command::Group {

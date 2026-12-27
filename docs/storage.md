@@ -76,7 +76,7 @@ Halte assigns a random ID before login. If Halte is killed during a login, the n
 | `history/` | Isolated history on Unix |
 | `history-group` | Group name when grouped |
 
-Signing out keeps the directory. [Removing a profile](cli.md#sign-out-and-remove-local-data) deletes its private files and isolated history. Group history and external Keychain entries survive profile removal. Uninstalling Halte deletes all managed histories.
+Signing out keeps the directory. [Removing a profile](cli.md#sign-out-and-remove-local-data) deletes its private files and isolated history. Group history and external Keychain entries survive profile removal.
 
 ## Account selection
 

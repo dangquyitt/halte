@@ -128,26 +128,6 @@ pub fn setup() -> io::Result<PathBuf> {
     Ok(path)
 }
 
-pub fn uninstall() -> io::Result<()> {
-    let home = home()?;
-    let fish = fish_startup(&home);
-    let mut paths = vec![zsh_startup(&home), home.join(".bashrc"), fish.clone()];
-    paths.extend(BASH_LOGIN.map(|name| home.join(name)));
-    for path in paths {
-        let text = read(&path)?;
-        let next = strip(&text);
-        if next == text {
-            continue;
-        }
-        if path == fish && next.is_empty() {
-            fs::remove_file(path)?;
-        } else {
-            fs::write(&path, next).map_err(|e| with_path(&e, &path))?;
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

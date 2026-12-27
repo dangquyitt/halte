@@ -87,12 +87,6 @@ pub enum Command {
     Auth(Auth),
     /// Configure shell integration and sign in to managed accounts
     Setup,
-    /// Remove Halte, its shell integration and all local Halte profiles and settings
-    Uninstall {
-        /// Confirm permanent removal, including managed logins
-        #[arg(short, long)]
-        yes: bool,
-    },
     /// List, join, leave, rename or delete history groups
     #[command(
         after_help = "Examples:\n  halte group\n  halte group codex\n  halte group codex me@example.com work\n  halte group codex me@example.com --leave\n  halte group rename codex work team\n  halte group delete codex team"
