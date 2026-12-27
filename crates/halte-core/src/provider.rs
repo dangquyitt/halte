@@ -14,7 +14,7 @@ pub enum Provider {
 
 impl Provider {
     /// Supported providers in CLI display order.
-    pub const ALL: [Self; 2] = [Self::Codex, Self::Claude];
+    pub const ALL: [Self; 2] = [Self::Claude, Self::Codex];
 
     /// Stable name used in paths and TSV output.
     pub fn as_str(self) -> &'static str {

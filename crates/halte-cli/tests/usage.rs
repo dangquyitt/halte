@@ -80,7 +80,7 @@ fn usage_covers_native_profile_and_group_history_once() {
     let cases: [(&[&str], String); 4] = [
         (
             &["usage"],
-            format!("{codex}claude\t2020-01-01{old}claude\t9999-01-01{recent}"),
+            format!("claude\t2020-01-01{old}{codex}claude\t9999-01-01{recent}"),
         ),
         (
             &["usage", "weekly", "claude"],

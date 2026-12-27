@@ -76,7 +76,7 @@ fn native_layout_and_profile_selection() -> std::io::Result<()> {
     );
     assert_eq!(
         run(&["auth", "list"]),
-        b"codex\tme@example.com\ttrue\tIsolated\nclaude\tme@example.com\tfalse\tIsolated\n"
+        b"claude\tme@example.com\tfalse\tIsolated\ncodex\tme@example.com\ttrue\tIsolated\n"
     );
     // Hold the same advisory lock as a concurrent Codex login.
     let lock = fs::File::create(active.join("codex.lock"))?;

@@ -491,7 +491,7 @@ mod tests {
         };
         paths.ensure_directories().unwrap();
         for id in ["a", "b"] {
-            let profile = paths.accounts().join("codex").join(id.repeat(32));
+            let profile = paths.accounts().join("claude").join(id.repeat(32));
             std::fs::create_dir_all(profile.join("data")).unwrap();
             std::fs::write(
                 profile.join("account.json"),
@@ -512,7 +512,7 @@ mod tests {
         previews.update(&mut app, &paths, |_, _| panic!("duplicate request"));
         previews.complete(
             &mut app,
-            Provider::Codex,
+            Provider::Claude,
             started[0].clone(),
             Quota::Failed("offline".into()),
         );
