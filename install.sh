@@ -13,14 +13,14 @@ need() {
     command -v "$1" >/dev/null 2>&1 || fail "$1 is required"
 }
 
-detect_target() {
+detect_platform() {
     os=$(uname -s)
     arch=$(uname -m)
     case "$os/$arch" in
-        Darwin/arm64) echo aarch64-apple-darwin ;;
-        Linux/x86_64 | Linux/amd64) echo x86_64-unknown-linux-gnu ;;
-        Linux/aarch64 | Linux/arm64) echo aarch64-unknown-linux-gnu ;;
-        *) fail "no prebuilt binary for $os $arch, build from source with cargo install" ;;
+        Darwin/arm64) echo darwin_arm64 ;;
+        Linux/x86_64 | Linux/amd64) echo linux_amd64 ;;
+        Linux/aarch64 | Linux/arm64) echo linux_arm64 ;;
+        *) fail "no prebuilt binary for $os $arch" ;;
     esac
 }
 
@@ -43,16 +43,16 @@ sha256() {
 
 need curl
 need tar
-target=$(detect_target)
+platform=$(detect_platform)
 tag="${HALTE_VERSION:-$(latest_tag)}"
 case "$tag" in v*) ;; *) tag="v$tag" ;; esac
-archive="halte-$tag-$target.tar.gz"
+archive="halte_${tag#v}_$platform.tar.gz"
 base="https://github.com/$repo/releases/download/$tag"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT INT TERM
 
-echo "Downloading Halte $tag for $target"
+echo "Downloading Halte $tag for $platform"
 curl -fsSL -o "$work/$archive" "$base/$archive" || fail "could not download $base/$archive"
 curl -fsSL -o "$work/checksums.txt" "$base/checksums.txt" || fail "could not download checksums"
 
